@@ -609,7 +609,7 @@ private fun AnimatedSmpteStudioCanvas(fps: Int) {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "MINATI VCAM STUDIO",
+                text = "PHANTOM CAM STUDIO",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onBackground
             )
