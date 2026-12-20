@@ -1,203 +1,351 @@
-package com.example
+package io.github.cyberhellx.vcam // تأكد من مطابقة اسم الباكيج الموجود بملفك الأصلي
 
-import android.app.Activity
+import android.annotation.SuppressLint
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.provider.Settings
-import android.view.Gravity
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.*
 
-class LoginActivity : Activity() {
+class LoginActivity : ComponentActivity() {
 
-    // ====== بيانات KeyAuth ======
-    // غيّر PhantomCam فقط إذا سمّيت تطبيقك في KeyAuth باسم آخر
-    private val APP_NAME = "PhantomCam"
-    private val OWNER_ID = "qWBdi2zrgJ"
+    // ================== ضع بيانات KeyAuth الخاصة بك هنا ==================
+    private val APP_NAME = "اسم_التطبيق_في_KeyAuth"
+    private val OWNER_ID = "معرف_المالك_OwnerID"
     private val APP_VERSION = "1.0"
-    // ============================
-
-    private val API_URL = "https://keyauth.win/api/1.2/"
-    private lateinit var keyInput: EditText
-    private lateinit var loginBtn: Button
-    private lateinit var statusText: TextView
+    // =====================================================================
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // تصميم واجهة فانتوم الداكنة
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#0D0B14"))
-            setPadding(70, 70, 70, 70)
-        }
+        @SuppressLint("HardwareIds")
+        val hwid = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "UNKNOWN_HWID"
 
-        val title = TextView(this).apply {
-            text = "PHANTOM CAM"
-            textSize = 28f
-            setTextColor(Color.parseColor("#B388FF"))
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 12)
-        }
-
-        val subtitle = TextView(this).apply {
-            text = "Enter your license key to continue"
-            textSize = 14f
-            setTextColor(Color.parseColor("#9E9E9E"))
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 60)
-        }
-
-        val inputBg = GradientDrawable().apply {
-            setColor(Color.parseColor("#1A1625"))
-            cornerRadius = 24f
-            setStroke(2, Color.parseColor("#4A357A"))
-        }
-
-        keyInput = EditText(this).apply {
-            hint = "License Key"
-            setHintTextColor(Color.parseColor("#757575"))
-            setTextColor(Color.WHITE)
-            background = inputBg
-            setPadding(40, 35, 40, 35)
-            isSingleLine = true
-        }
-
-        val btnBg = GradientDrawable().apply {
-            setColor(Color.parseColor("#7C4DFF"))
-            cornerRadius = 24f
-        }
-
-        val btnParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = 40 }
-
-        loginBtn = Button(this).apply {
-            text = "ACTIVATE"
-            setTextColor(Color.WHITE)
-            typeface = Typeface.DEFAULT_BOLD
-            background = btnBg
-            setPadding(0, 35, 0, 35)
-            layoutParams = btnParams
-        }
-
-        statusText = TextView(this).apply {
-            text = ""
-            textSize = 14f
-            setTextColor(Color.parseColor("#FF5252"))
-            gravity = Gravity.CENTER
-            setPadding(0, 40, 0, 0)
-        }
-
-        root.addView(title)
-        root.addView(subtitle)
-        root.addView(keyInput)
-        root.addView(loginBtn)
-        root.addView(statusText)
-        setContentView(root)
-
-        // التحقق التلقائي إذا كان المفتاح محفوظاً مسبقاً
-        val prefs = getSharedPreferences("phantom_auth", MODE_PRIVATE)
-        val savedKey = prefs.getString("license_key", "") ?: ""
-        if (savedKey.isNotEmpty()) {
-            keyInput.setText(savedKey)
-            verifyKey(savedKey)
-        }
-
-        loginBtn.setOnClickListener {
-            val key = keyInput.text.toString().trim()
-            if (key.isEmpty()) {
-                statusText.text = "الرجاء إدخال مفتاح التفعيل"
-            } else {
-                verifyKey(key)
-            }
+        setContent {
+            PhantomAuthScreen(
+                hwid = hwid,
+                onAuthSuccess = { expiryText ->
+                    // الانتقال للواجهة الرئيسية للتطبيق بعد نجاح التفعيل
+                    val intent = Intent(this, MainActivity::class.java)
+                    intent.putExtra("SUB_EXPIRY", expiryText)
+                    startActivity(intent)
+                    finish()
+                }
+            )
         }
     }
 
-    private fun verifyKey(licenseKey: String) {
-        loginBtn.isEnabled = false
-        statusText.setTextColor(Color.parseColor("#B388FF"))
-        statusText.text = "جاري التحقق من السيرفر..."
+    @Composable
+    fun PhantomAuthScreen(hwid: String, onAuthSuccess: (String) -> Unit) {
+        var selectedTab by remember { mutableIntStateOf(0) } // 0 = Login, 1 = Register
+        var username by remember { mutableStateOf("") }
+        var password by remember { mutableStateOf("") }
+        var licenseKey by remember { mutableStateOf("") }
+        var statusMessage by remember { mutableStateOf("") }
+        var isError by remember { mutableStateOf(false) }
+        var isLoading by remember { mutableStateOf(false) }
 
-        val hwid = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
+        val scope = rememberCoroutineScope()
 
-        Thread {
-            try {
-                // 1. فتح الجلسة (init)
-                val initData = "type=init" +
-                        "&ver=${enc(APP_VERSION)}" +
-                        "&name=${enc(APP_NAME)}" +
-                        "&ownerid=${enc(OWNER_ID)}"
+        val bgDark = Color(0xFF0E0E12)
+        val cardDark = Color(0xFF1A1A24)
+        val accentPurple = Color(0xFF7B5CFA)
 
-                val initRes = JSONObject(postRequest(initData))
-                if (!initRes.optBoolean("success", false)) {
-                    showError(initRes.optString("message", "فشل الاتصال بالسيرفر"))
-                    return@Thread
-                }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(bgDark)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(cardDark, RoundedCornerShape(20.dp))
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "PHANTOM CAM",
+                    color = accentPurple,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 2.sp
+                )
 
-                val sessionId = initRes.getString("sessionid")
+                Spacer(modifier = Modifier.height(6.dp))
 
-                // 2. التحقق من المفتاح وربطه بالجهاز (license)
-                val licenseData = "type=license" +
-                        "&key=${enc(licenseKey)}" +
-                        "&hwid=${enc(hwid)}" +
-                        "&sessionid=${enc(sessionId)}" +
-                        "&name=${enc(APP_NAME)}" +
-                        "&ownerid=${enc(OWNER_ID)}"
+                Text(
+                    text = if (selectedTab == 0) "تسجيل الدخول إلى حسابك" else "إنشاء حساب جديد بمفتاح اشتراك",
+                    color = Color.LightGray,
+                    fontSize = 13.sp
+                )
 
-                val licenseRes = JSONObject(postRequest(licenseData))
-                if (licenseRes.optBoolean("success", false)) {
-                    getSharedPreferences("phantom_auth", MODE_PRIVATE)
-                        .edit()
-                        .putString("license_key", licenseKey)
-                        .apply()
+                Spacer(modifier = Modifier.height(20.dp))
 
-                    runOnUiThread {
-                        startActivity(Intent(this, MainActivity::class.java))
-                        finish()
+                // أزرار التبديل بين تسجيل الدخول وإنشاء حساب
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(bgDark, RoundedCornerShape(12.dp))
+                        .padding(4.dp)
+                ) {
+                    TabButton(
+                        title = "تسجيل الدخول",
+                        selected = selectedTab == 0,
+                        accent = accentPurple,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        selectedTab = 0
+                        statusMessage = ""
                     }
-                } else {
-                    showError(licenseRes.optString("message", "المفتاح غير صالح أو منتهي"))
+                    TabButton(
+                        title = "إنشاء حساب",
+                        selected = selectedTab == 1,
+                        accent = accentPurple,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        selectedTab = 1
+                        statusMessage = ""
+                    }
                 }
-            } catch (e: Exception) {
-                showError("خطأ في الاتصال بالإنترنت")
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // حقل اسم المستخدم
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it.trim() },
+                    label = { Text("اسم المستخدم (Username)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accentPurple,
+                        unfocusedBorderColor = Color.DarkGray,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedLabelColor = accentPurple,
+                        unfocusedLabelColor = Color.Gray
+                    )
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // حقل كلمة المرور
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("كلمة المرور (Password)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accentPurple,
+                        unfocusedBorderColor = Color.DarkGray,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedLabelColor = accentPurple,
+                        unfocusedLabelColor = Color.Gray
+                    )
+                )
+
+                // حقل مفتاح التفعيل (يظهر فقط في تبويب إنشاء الحساب)
+                if (selectedTab == 1) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = licenseKey,
+                        onValueChange = { licenseKey = it.trim() },
+                        label = { Text("مفتاح الاشتراك (License Key)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = accentPurple,
+                            unfocusedBorderColor = Color.DarkGray,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedLabelColor = accentPurple,
+                            unfocusedLabelColor = Color.Gray
+                        )
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                // زر التنفيذ
+                Button(
+                    onClick = {
+                        if (username.isEmpty() || password.isEmpty() || (selectedTab == 1 && licenseKey.isEmpty())) {
+                            isError = true
+                            statusMessage = "يرجى ملء جميع الحقول المطلوبة"
+                            return@Button
+                        }
+
+                        isLoading = true
+                        statusMessage = ""
+
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                performKeyAuth(
+                                    isRegister = (selectedTab == 1),
+                                    user = username,
+                                    pass = password,
+                                    key = licenseKey,
+                                    hwid = hwid
+                                )
+                            }
+                            isLoading = false
+                            if (result.first) {
+                                isError = false
+                                statusMessage = "تم التفعيل بنجاح! ينتهي في: ${result.second}"
+                                onAuthSuccess(result.second)
+                            } else {
+                                isError = true
+                                statusMessage = result.second
+                            }
+                        }
+                    },
+                    enabled = !isLoading,
+                    colors = ButtonDefaults.buttonColors(containerColor = accentPurple),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text(
+                            text = if (selectedTab == 0) "دخول (LOGIN)" else "تفعيل وإنشاء حساب (REGISTER)",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                if (statusMessage.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = statusMessage,
+                        color = if (isError) Color(0xFFFF5252) else Color(0xFF4CAF50),
+                        fontSize = 13.sp
+                    )
+                }
             }
-        }.start()
+        }
     }
 
-    private fun postRequest(postData: String): String {
-        val conn = (URL(API_URL).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            doOutput = true
-            connectTimeout = 10000
-            readTimeout = 10000
-            setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+    @Composable
+    fun TabButton(title: String, selected: Boolean, accent: Color, modifier: Modifier, onClick: () -> Unit) {
+        Button(
+            onClick = onClick,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (selected) accent else Color.Transparent
+            ),
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(vertical = 8.dp),
+            modifier = modifier
+        ) {
+            Text(
+                text = title,
+                color = if (selected) Color.White else Color.Gray,
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+            )
         }
-        OutputStreamWriter(conn.outputStream).use { it.write(postData) }
+    }
+
+    // ================== محرك الاتصال بـ KeyAuth API v1.2 ==================
+    private fun performKeyAuth(
+        isRegister: Boolean,
+        user: String,
+        pass: String,
+        key: String,
+        hwid: String
+    ): Pair<Boolean, String> {
+        return try {
+            // 1. تهيئة الجلسة (Init)
+            val initParams = mapOf(
+                "type" to "init",
+                "ver" to APP_VERSION,
+                "name" to APP_NAME,
+                "ownerid" to OWNER_ID
+            )
+            val initJson = JSONObject(postRequest(initParams))
+            if (!initJson.optBoolean("success", false)) {
+                return Pair(false, "Init Error: ${initJson.optString("message", "فشل التهيئة")}")
+            }
+            val sessionId = initJson.getString("sessionid")
+
+            // 2. تسجيل الدخول أو إنشاء حساب
+            val authParams = mutableMapOf(
+                "type" to if (isRegister) "register" else "login",
+                "username" to user,
+                "pass" to pass,
+                "hwid" to hwid,
+                "sessionid" to sessionId,
+                "name" to APP_NAME,
+                "ownerid" to OWNER_ID
+            )
+            if (isRegister) {
+                authParams["key"] = key
+            }
+
+            val authJson = JSONObject(postRequest(authParams))
+            if (authJson.optBoolean("success", false)) {
+                // استخراج تاريخ انتهاء الاشتراك (ساعة / يوم / شهر / سنة)
+                val info = authJson.optJSONObject("info")
+                val subs = info?.optJSONArray("subscriptions")
+                val expiryUnix = subs?.optJSONObject(0)?.optString("expiry")?.toLongOrNull() ?: 0L
+                val expiryDate = if (expiryUnix > 0) {
+                    SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(expiryUnix * 1000))
+                } else {
+                    "مفعّل"
+                }
+                Pair(true, expiryDate)
+            } else {
+                Pair(false, authJson.optString("message", "بيانات غير صحيحة"))
+            }
+        } catch (e: Exception) {
+            Pair(false, "خطأ اتصال: ${e.message}")
+        }
+    }
+
+    private fun postRequest(params: Map<String, String>): String {
+        val url = URL("https://keyauth.win/api/1.2/")
+        val conn = url.openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.connectTimeout = 15000
+        conn.readTimeout = 15000
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+
+        val postData = params.entries.joinToString("&") {
+            "${URLEncoder.encode(it.key, "UTF-8")}=${URLEncoder.encode(it.value, "UTF-8")}"
+        }
+        conn.outputStream.use { it.write(postData.toByteArray()) }
+
         val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
         return stream.bufferedReader().use { it.readText() }
-    }
-
-    private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
-
-    private fun showError(msg: String) {
-        runOnUiThread {
-            statusText.setTextColor(Color.parseColor("#FF5252"))
-            statusText.text = msg
-            loginBtn.isEnabled = true
-        }
     }
 }
