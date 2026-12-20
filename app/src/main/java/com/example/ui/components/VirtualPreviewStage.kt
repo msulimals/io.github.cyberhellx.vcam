@@ -614,7 +614,7 @@ private fun AnimatedSmpteStudioCanvas(fps: Int) {
                 color = MaterialTheme.colorScheme.onBackground
             )
             Text(
-                text = "Dev: @professorminati • Frame #$tick",
+                text = "Dev: @TUFS5 • Frame #$tick",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.secondary
             )
