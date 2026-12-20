@@ -280,7 +280,7 @@ class FloatingControlService : Service() {
                 setStroke((2f * density).toInt(), Color.parseColor("#FF22D3EE"))
             }
             elevation = 12 * density
-            contentDescription = "Open Minati VCam quick controls"
+            contentDescription = "Open Phantom Cam quick controls"
             setOnClickListener { setExpanded(true, wm) }
         }
         miniBubbleView = miniBubble
@@ -306,7 +306,7 @@ class FloatingControlService : Service() {
             setPadding((4 * density).toInt(), 0, 0, (4 * density).toInt())
         }
         val titleTxt = TextView(this).apply {
-            text = "⋮⋮ Minati VCam"
+            text = "⋮⋮ Phantom Cam"
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor("#FFE2E8F0"))
