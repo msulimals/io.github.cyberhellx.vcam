@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Minati VCam Modern LibXposed Entry Point (API 101 / 102)
- * Developer: Professor Minati (@professorminati)
+ * Developer: Professor Minati (@TUFS5)
  * Compatible with Android 12 - 17 (API 31 - 37)
  */
 class HookEntry : XposedModule() {
@@ -131,7 +131,7 @@ class HookEntry : XposedModule() {
             runCatching { Camera1HookEngine.install(pkg) }
                 .onFailure { LibXposedBridge.log("Camera1HookEngine error in $pkg: ${it.message}") }
             val apiVer = LibXposedBridge.getApiVersion()
-            LibXposedBridge.log("Minati VCam (@professorminati) hooked package (API $apiVer): $pkg")
+            LibXposedBridge.log("Phantom Cam (@TUFS5) hooked package (API $apiVer): $pkg")
             RemoteConfigClient.reportHook(
                 pkg,
                 "LSPosed",
