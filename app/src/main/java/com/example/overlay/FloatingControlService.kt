@@ -702,9 +702,9 @@ class FloatingControlService : Service() {
         )
 
         val statusText = if (livenessOn) {
-            "Virtual Camera + Liveness Active • @professorminati"
+            "Virtual Camera + Liveness Active • @TUFS5"
         } else {
-            "Virtual Camera Engine Ready • @professorminati"
+            "Virtual Camera Engine Ready • @TUFS5"
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
