@@ -15,7 +15,6 @@ import android.media.Image
 import android.media.ImageWriter
 import android.media.MediaDataSource
 import android.media.MediaPlayer
-import android.view.Display
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.EGLContext
@@ -29,9 +28,19 @@ import android.opengl.Matrix
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.view.Display
 import android.view.Surface
+import androidx.annotation.OptIn
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import com.example.model.LivenessMotion
 import com.example.model.MediaSourceType
 import com.example.model.ScaleMode
@@ -117,6 +126,8 @@ object VirtualFrameRenderer {
     private var lastDisplayRotCheckMs = 0L
 
     private var mediaPlayer: MediaPlayer? = null
+    @Volatile
+    private var exoPlayer: ExoPlayer? = null
     private var currentPfd: ParcelFileDescriptor? = null
     private var currentBridgeDs: MediaDataSource? = null
     private var lastAudioEnabled: Boolean? = null
@@ -889,7 +900,7 @@ object VirtualFrameRenderer {
         val now = System.currentTimeMillis()
         val needsRetry = when (cfg.sourceType) {
             MediaSourceType.VIDEO -> mediaPlayer == null
-            MediaSourceType.STREAM -> cfg.streamUrl.isNotBlank() && mediaPlayer == null
+            MediaSourceType.STREAM -> cfg.streamUrl.isNotBlank() && exoPlayer == null
             MediaSourceType.IMAGE -> cachedBitmap == null
             MediaSourceType.TEST_PATTERN -> false
         }
@@ -897,6 +908,9 @@ object VirtualFrameRenderer {
             if (lastAudioEnabled != cfg.audioEnabled) {
                 val vol = if (cfg.audioEnabled) 1f else 0f
                 runCatching { mediaPlayer?.setVolume(vol, vol) }
+                Handler(Looper.getMainLooper()).post {
+                    runCatching { exoPlayer?.volume = vol }
+                }
                 lastAudioEnabled = cfg.audioEnabled
             }
             return
@@ -931,14 +945,7 @@ object VirtualFrameRenderer {
             }
             MediaSourceType.STREAM -> {
                 if (cfg.streamUrl.isBlank()) return
-                val player = MediaPlayer()
-                runCatching {
-                    player.setSurface(decoderSurface)
-                    player.setDataSource(cfg.streamUrl)
-                    startLoopingPlayer(player, cfg.audioEnabled)
-                }.onFailure {
-                    runCatching { player.release() }
-                }
+                startLowLatencyRtsp(cfg.streamUrl, cfg.audioEnabled)
             }
             MediaSourceType.IMAGE -> {
                 val pfd = RemoteConfigClient.openMediaFd(cfg.mediaPath)
@@ -955,6 +962,62 @@ object VirtualFrameRenderer {
                 }
             }
             MediaSourceType.TEST_PATTERN -> Unit
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun startLowLatencyRtsp(url: String, audioEnabled: Boolean) {
+        Handler(Looper.getMainLooper()).post {
+            runCatching {
+                exoPlayer?.release()
+                exoPlayer = null
+
+                val appContext = RemoteConfigClient.resolveContext()
+                    ?: (Class.forName("android.app.ActivityThread")
+                        .getMethod("currentApplication")
+                        .invoke(null) as? Context)
+                    ?: return@post
+
+                val loadControl = DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(
+                        100, // minBufferMs
+                        250, // maxBufferMs
+                        50,  // bufferForPlaybackMs
+                        100  // bufferForPlaybackAfterRebufferMs
+                    )
+                    .build()
+
+                val player = ExoPlayer.Builder(appContext)
+                    .setLoadControl(loadControl)
+                    .build()
+
+                player.addListener(object : Player.Listener {
+                    override fun onVideoSizeChanged(videoSize: VideoSize) {
+                        if (videoSize.width > 0 && videoSize.height > 0) {
+                            actualVideoW = videoSize.width
+                            actualVideoH = videoSize.height
+                        }
+                    }
+                })
+
+                player.setVideoSurface(decoderSurface)
+                player.volume = if (audioEnabled) 1f else 0f
+
+                if (url.startsWith("rtsp://", ignoreCase = true)) {
+                    val rtspSource = RtspMediaSource.Factory()
+                        .setForceUseRtpTcp(true)
+                        .createMediaSource(MediaItem.fromUri(url))
+                    player.setMediaSource(rtspSource)
+                } else {
+                    player.setMediaItem(MediaItem.fromUri(url))
+                }
+
+                player.prepare()
+                player.playWhenReady = true
+                exoPlayer = player
+            }.onFailure {
+                LibXposedBridge.log("PhantomCam ExoPlayer error: ${it.message}")
+            }
         }
     }
 
@@ -1018,6 +1081,14 @@ object VirtualFrameRenderer {
         runCatching { mediaPlayer?.stop() }
         runCatching { mediaPlayer?.release() }
         mediaPlayer = null
+        val ep = exoPlayer
+        exoPlayer = null
+        if (ep != null) {
+            Handler(Looper.getMainLooper()).post {
+                runCatching { ep.stop() }
+                runCatching { ep.release() }
+            }
+        }
         runCatching { currentPfd?.close() }
         currentPfd = null
         runCatching { currentBridgeDs?.close() }
