@@ -1,4 +1,5 @@
-package io.github.cyberhellx.vcam // تأكد من مطابقة اسم الباكيج الموجود بملفك الأصلي
+package io.github.cyberhellx.vcam
+
 
 import android.annotation.SuppressLint
 import android.content.Intent
