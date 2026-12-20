@@ -119,7 +119,7 @@ fun LogsAndAboutScreen(
                             onClick = {
                                 runCatching {
                                     context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/CyberHell_X"))
+                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/phantomcam_core"))
                                     )
                                 }
                             },
@@ -135,7 +135,7 @@ fun LogsAndAboutScreen(
                             onClick = {
                                 runCatching {
                                     context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/ProfessorMinati"))
+                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/TUFS5"))
                                     )
                                 }
                             },
