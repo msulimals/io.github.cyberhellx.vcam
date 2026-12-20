@@ -1,7 +1,7 @@
-package io.github.cyberhellx.vcam
-
+package com.example
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -31,11 +31,15 @@ import java.util.*
 
 class LoginActivity : ComponentActivity() {
 
-    // ================== ضع بيانات KeyAuth الخاصة بك هنا ==================
-    private val APP_NAME = "اسم_التطبيق_في_KeyAuth"
-    private val OWNER_ID = "معرف_المالك_OwnerID"
+    // ================== بيانات KeyAuth الخاصة بك ==================
+    private val APP_NAME = "Phantom Cam"
+    private val OWNER_ID = "qWBdi2zrgJ"
     private val APP_VERSION = "1.0"
-    // =====================================================================
+    // ==============================================================
+
+    private val PREFS_NAME = "phantom_auth_prefs"
+    private val KEY_USER = "saved_username"
+    private val KEY_PASS = "saved_password"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,8 +51,7 @@ class LoginActivity : ComponentActivity() {
             PhantomAuthScreen(
                 hwid = hwid,
                 onAuthSuccess = { expiryText ->
-                    // الانتقال للواجهة الرئيسية للتطبيق بعد نجاح التفعيل
-                    val intent = Intent(this, MainActivity::class.java)
+                    val intent = Intent(this@LoginActivity, MainActivity::class.java)
                     intent.putExtra("SUB_EXPIRY", expiryText)
                     startActivity(intent)
                     finish()
@@ -59,9 +62,14 @@ class LoginActivity : ComponentActivity() {
 
     @Composable
     fun PhantomAuthScreen(hwid: String, onAuthSuccess: (String) -> Unit) {
+        val prefs = remember { getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
+        val savedUser = remember { prefs.getString(KEY_USER, "") ?: "" }
+        val savedPass = remember { prefs.getString(KEY_PASS, "") ?: "" }
+
+        var isCheckingAutoLogin by remember { mutableStateOf(savedUser.isNotEmpty() && savedPass.isNotEmpty()) }
         var selectedTab by remember { mutableIntStateOf(0) } // 0 = Login, 1 = Register
-        var username by remember { mutableStateOf("") }
-        var password by remember { mutableStateOf("") }
+        var username by remember { mutableStateOf(savedUser) }
+        var password by remember { mutableStateOf(savedPass) }
         var licenseKey by remember { mutableStateOf("") }
         var statusMessage by remember { mutableStateOf("") }
         var isError by remember { mutableStateOf(false) }
@@ -73,6 +81,30 @@ class LoginActivity : ComponentActivity() {
         val cardDark = Color(0xFF1A1A24)
         val accentPurple = Color(0xFF7B5CFA)
 
+        // التحقق التلقائي من الاشتراك المحفوظ عند فتح التطبيق
+        LaunchedEffect(Unit) {
+            if (isCheckingAutoLogin) {
+                val result = withContext(Dispatchers.IO) {
+                    performKeyAuth(
+                        isRegister = false,
+                        user = savedUser,
+                        pass = savedPass,
+                        key = "",
+                        hwid = hwid
+                    )
+                }
+                if (result.first) {
+                    onAuthSuccess(result.second)
+                } else {
+                    prefs.edit().remove(KEY_PASS).apply()
+                    password = ""
+                    isCheckingAutoLogin = false
+                    isError = true
+                    statusMessage = result.second
+                }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -80,104 +112,82 @@ class LoginActivity : ComponentActivity() {
                 .padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(cardDark, RoundedCornerShape(20.dp))
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = "PHANTOM CAM",
-                    color = accentPurple,
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 2.sp
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Text(
-                    text = if (selectedTab == 0) "تسجيل الدخول إلى حسابك" else "إنشاء حساب جديد بمفتاح اشتراك",
-                    color = Color.LightGray,
-                    fontSize = 13.sp
-                )
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                // أزرار التبديل بين تسجيل الدخول وإنشاء حساب
-                Row(
+            if (isCheckingAutoLogin) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "PHANTOM CAM",
+                        color = accentPurple,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.sp
+                    )
+                    Spacer(modifier = Modifier.height(20.dp))
+                    CircularProgressIndicator(color = accentPurple)
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "جاري التحقق من صلاحية الاشتراك...",
+                        color = Color.LightGray,
+                        fontSize = 14.sp
+                    )
+                }
+            } else {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(bgDark, RoundedCornerShape(12.dp))
-                        .padding(4.dp)
+                        .background(cardDark, RoundedCornerShape(20.dp))
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    TabButton(
-                        title = "تسجيل الدخول",
-                        selected = selectedTab == 0,
-                        accent = accentPurple,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        selectedTab = 0
-                        statusMessage = ""
-                    }
-                    TabButton(
-                        title = "إنشاء حساب",
-                        selected = selectedTab == 1,
-                        accent = accentPurple,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        selectedTab = 1
-                        statusMessage = ""
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                // حقل اسم المستخدم
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it.trim() },
-                    label = { Text("اسم المستخدم (Username)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = accentPurple,
-                        unfocusedBorderColor = Color.DarkGray,
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedLabelColor = accentPurple,
-                        unfocusedLabelColor = Color.Gray
+                    Text(
+                        text = "PHANTOM CAM",
+                        color = accentPurple,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.sp
                     )
-                )
 
-                Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
 
-                // حقل كلمة المرور
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("كلمة المرور (Password)") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = accentPurple,
-                        unfocusedBorderColor = Color.DarkGray,
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedLabelColor = accentPurple,
-                        unfocusedLabelColor = Color.Gray
+                    Text(
+                        text = if (selectedTab == 0) "تسجيل الدخول إلى حسابك" else "إنشاء حساب جديد بمفتاح اشتراك",
+                        color = Color.LightGray,
+                        fontSize = 13.sp
                     )
-                )
 
-                // حقل مفتاح التفعيل (يظهر فقط في تبويب إنشاء الحساب)
-                if (selectedTab == 1) {
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(20.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(bgDark, RoundedCornerShape(12.dp))
+                            .padding(4.dp)
+                    ) {
+                        TabButton(
+                            title = "تسجيل الدخول",
+                            selected = selectedTab == 0,
+                            accent = accentPurple,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            selectedTab = 0
+                            statusMessage = ""
+                        }
+                        TabButton(
+                            title = "إنشاء حساب",
+                            selected = selectedTab == 1,
+                            accent = accentPurple,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            selectedTab = 1
+                            statusMessage = ""
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(20.dp))
+
                     OutlinedTextField(
-                        value = licenseKey,
-                        onValueChange = { licenseKey = it.trim() },
-                        label = { Text("مفتاح الاشتراك (License Key)") },
+                        value = username,
+                        onValueChange = { username = it.trim() },
+                        label = { Text("اسم المستخدم (Username)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -189,68 +199,114 @@ class LoginActivity : ComponentActivity() {
                             unfocusedLabelColor = Color.Gray
                         )
                     )
-                }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
-                // زر التنفيذ
-                Button(
-                    onClick = {
-                        if (username.isEmpty() || password.isEmpty() || (selectedTab == 1 && licenseKey.isEmpty())) {
-                            isError = true
-                            statusMessage = "يرجى ملء جميع الحقول المطلوبة"
-                            return@Button
-                        }
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("كلمة المرور (Password)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = accentPurple,
+                            unfocusedBorderColor = Color.DarkGray,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedLabelColor = accentPurple,
+                            unfocusedLabelColor = Color.Gray
+                        )
+                    )
 
-                        isLoading = true
-                        statusMessage = ""
-
-                        scope.launch {
-                            val result = withContext(Dispatchers.IO) {
-                                performKeyAuth(
-                                    isRegister = (selectedTab == 1),
-                                    user = username,
-                                    pass = password,
-                                    key = licenseKey,
-                                    hwid = hwid
-                                )
-                            }
-                            isLoading = false
-                            if (result.first) {
-                                isError = false
-                                statusMessage = "تم التفعيل بنجاح! ينتهي في: ${result.second}"
-                                onAuthSuccess(result.second)
-                            } else {
-                                isError = true
-                                statusMessage = result.second
-                            }
-                        }
-                    },
-                    enabled = !isLoading,
-                    colors = ButtonDefaults.buttonColors(containerColor = accentPurple),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                    } else {
-                        Text(
-                            text = if (selectedTab == 0) "دخول (LOGIN)" else "تفعيل وإنشاء حساب (REGISTER)",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
+                    if (selectedTab == 1) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = licenseKey,
+                            onValueChange = { licenseKey = it.trim() },
+                            label = { Text("مفتاح الاشتراك (License Key)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = accentPurple,
+                                unfocusedBorderColor = Color.DarkGray,
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedLabelColor = accentPurple,
+                                unfocusedLabelColor = Color.Gray
+                            )
                         )
                     }
-                }
 
-                if (statusMessage.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        text = statusMessage,
-                        color = if (isError) Color(0xFFFF5252) else Color(0xFF4CAF50),
-                        fontSize = 13.sp
-                    )
+                    Spacer(modifier = Modifier.height(24.dp))
+
+                    Button(
+                        onClick = {
+                            if (username.isEmpty() || password.isEmpty() || (selectedTab == 1 && licenseKey.isEmpty())) {
+                                isError = true
+                                statusMessage = "يرجى ملء جميع الحقول المطلوبة"
+                                return@Button
+                            }
+
+                            isLoading = true
+                            statusMessage = ""
+
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) {
+                                    performKeyAuth(
+                                        isRegister = (selectedTab == 1),
+                                        user = username,
+                                        pass = password,
+                                        key = licenseKey,
+                                        hwid = hwid
+                                    )
+                                }
+                                isLoading = false
+                                if (result.first) {
+                                    prefs.edit()
+                                        .putString(KEY_USER, username)
+                                        .putString(KEY_PASS, password)
+                                        .apply()
+
+                                    isError = false
+                                    statusMessage = "تم التفعيل بنجاح! ينتهي في: ${result.second}"
+                                    onAuthSuccess(result.second)
+                                } else {
+                                    isError = true
+                                    statusMessage = result.second
+                                }
+                            }
+                        },
+                        enabled = !isLoading,
+                        colors = ButtonDefaults.buttonColors(containerColor = accentPurple),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                    ) {
+                        if (isLoading) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Text(
+                                text = if (selectedTab == 0) "دخول (LOGIN)" else "تفعيل وإنشاء حساب (REGISTER)",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    if (statusMessage.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = statusMessage,
+                            color = if (isError) Color(0xFFFF5252) else Color(0xFF4CAF50),
+                            fontSize = 13.sp
+                        )
+                    }
                 }
             }
         }
@@ -285,7 +341,6 @@ class LoginActivity : ComponentActivity() {
         hwid: String
     ): Pair<Boolean, String> {
         return try {
-            // 1. تهيئة الجلسة (Init)
             val initParams = mapOf(
                 "type" to "init",
                 "ver" to APP_VERSION,
@@ -298,7 +353,6 @@ class LoginActivity : ComponentActivity() {
             }
             val sessionId = initJson.getString("sessionid")
 
-            // 2. تسجيل الدخول أو إنشاء حساب
             val authParams = mutableMapOf(
                 "type" to if (isRegister) "register" else "login",
                 "username" to user,
@@ -314,7 +368,6 @@ class LoginActivity : ComponentActivity() {
 
             val authJson = JSONObject(postRequest(authParams))
             if (authJson.optBoolean("success", false)) {
-                // استخراج تاريخ انتهاء الاشتراك (ساعة / يوم / شهر / سنة)
                 val info = authJson.optJSONObject("info")
                 val subs = info?.optJSONArray("subscriptions")
                 val expiryUnix = subs?.optJSONObject(0)?.optString("expiry")?.toLongOrNull() ?: 0L
