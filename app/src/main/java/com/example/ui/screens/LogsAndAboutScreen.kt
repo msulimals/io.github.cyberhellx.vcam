@@ -93,12 +93,12 @@ fun LogsAndAboutScreen(
                         }
                         Column {
                             Text(
-                                text = "Minati VCam",
+                                text = "Phantom Cam",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Developer: Professor Minati • Telegram @professorminati",
+                                text = "Developer: Professor Minati • Telegram @TUFS5",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
