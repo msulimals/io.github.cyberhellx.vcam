@@ -426,7 +426,7 @@ private fun HeroStudioHeader(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "Dev: Professor Minati • @professorminati",
+                            text = "Dev: Professor Minati • @TUFS5",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
