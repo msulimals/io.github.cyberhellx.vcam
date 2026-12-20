@@ -98,7 +98,7 @@ fun LogsAndAboutScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Developer: Professor Minati • Telegram @TUFS5",
+                                text = "Developer: Professor • Telegram @TUFS5",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -170,7 +170,7 @@ fun LogsAndAboutScreen(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "1. Enable Minati VCam inside LSPosed Manager.\n2. Do NOT tick System Framework (not needed — keeps your phone fast with zero reboot lag). Simply tick only the target apps you want to inject (Camera, Chrome, WhatsApp, Telegram, KYC apps, etc.).\n3. Force-stop and reopen the target app after ticking it (untick the app anytime in LSPosed to restore its real camera).\n4. Keep Engine ARMED so the background media bridge stays active, and use the Floating Panel for Zoom, Rotate, Mirror, Flip, Liveness & Position.",
+                        text = "1. Enable Phantom Cam inside LSPosed Manager.\n2. Do NOT tick System Framework (not needed — keeps your phone fast with zero reboot lag). Simply tick only the target apps you want to inject (Camera, Chrome, WhatsApp, Telegram, KYC apps, etc.).\n3. Force-stop and reopen the target app after ticking it (untick the app anytime in LSPosed to restore its real camera).\n4. Keep Engine ARMED so the background media bridge stays active, and use the Floating Panel for Zoom, Rotate, Mirror, Flip, Liveness & Position.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
