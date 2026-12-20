@@ -1219,7 +1219,7 @@ object VirtualFrameRenderer {
         paint.color = Color.WHITE
         paint.textSize = min(w, h) * 0.08f
         paint.textAlign = Paint.Align.CENTER
-        canvas.drawText("MINATI VCAM • VIRTUAL FEED", w / 2f, h * 0.46f, paint)
+        canvas.drawText("PHANTOM CAM • VIRTUAL FEED", w / 2f, h * 0.46f, paint)
 
         paint.color = Color.rgb(6, 214, 160)
         paint.textSize = min(w, h) * 0.048f
