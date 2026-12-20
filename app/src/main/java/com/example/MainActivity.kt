@@ -297,7 +297,7 @@ fun MinatiVCamApp(viewModel: MinatiVCamViewModel = viewModel()) {
                 title = { Text("Join My Telegram") },
                 text = {
                     Text(
-                        text = "Join our Telegram channel for updates, modules & support:\nhttps://t.me/CyberHell_X",
+                        text = "Join our Telegram channel for updates, modules & support:\nhttps://t.me/phantomcam_core",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -308,7 +308,7 @@ fun MinatiVCamApp(viewModel: MinatiVCamViewModel = viewModel()) {
                             showTelegramJoinDialog = false
                             runCatching {
                                 context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/CyberHell_X"))
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/phantomcam_core"))
                                 )
                             }
                         },
