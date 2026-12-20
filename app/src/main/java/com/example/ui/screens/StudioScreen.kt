@@ -332,7 +332,7 @@ private fun HeroStudioHeader(
     ) {
         Image(
             painter = painterResource(id = R.drawable.img_vcam_hero_1797452653688),
-            contentDescription = "Minati VCam Studio Lens Banner",
+            contentDescription = "Phantom Cam Studio Lens Banner",
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
@@ -402,7 +402,7 @@ private fun HeroStudioHeader(
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Minati VCam",
+                    text = "Phantom Cam",
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onBackground
                 )
