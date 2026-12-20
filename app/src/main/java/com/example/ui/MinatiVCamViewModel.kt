@@ -77,7 +77,7 @@ class MinatiVCamViewModel(application: Application) : AndroidViewModel(applicati
         HookLogRepository.addLog(
             packageName = application.packageName,
             pipeline = "System",
-            message = "Minati VCam initialized (Android ${Build.VERSION.RELEASE} / API ${Build.VERSION.SDK_INT}) • LSPosed Scope active • Dev @TUFS5",
+            message = "Phantom Cam initialized (Android ${Build.VERSION.RELEASE} / API ${Build.VERSION.SDK_INT}) • LSPosed Scope active • Dev @TUFS5",
             severity = LogSeverity.INFO
         )
     }
