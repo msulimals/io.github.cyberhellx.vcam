@@ -57,8 +57,13 @@ class VirtualCamProvider : ContentProvider() {
 
         val cfg = getFreshConfig(ctx)
         val isVideo = cfg.sourceType == MediaSourceType.VIDEO
-        val targetFile = if (cfg.mediaPath.isNotBlank()) {
-            File(cfg.mediaPath)
+        val resolvedPath = if (isVideo) {
+            cfg.pathForSlot(cfg.activeVideoSlot).ifBlank { cfg.mediaPath }
+        } else {
+            cfg.mediaPath
+        }
+        val targetFile = if (resolvedPath.isNotBlank()) {
+            File(resolvedPath)
         } else {
             MediaStorageHelper.getActiveMediaFile(ctx, isVideo)
         }
@@ -93,11 +98,20 @@ class VirtualCamProvider : ContentProvider() {
             putInt(VirtualCamContract.KEY_MEDIA_HEIGHT, cfg.mediaHeight)
             putInt(VirtualCamContract.KEY_MEDIA_ROTATION_META, cfg.mediaRotationMeta)
             putString(VirtualCamContract.KEY_STREAM_URL, cfg.streamUrl)
+            putInt(VirtualCamContract.KEY_ACTIVE_VIDEO_SLOT, cfg.activeVideoSlot)
+            putString(VirtualCamContract.KEY_VIDEO_SLOT1_PATH, cfg.videoSlot1Path)
+            putString(VirtualCamContract.KEY_VIDEO_SLOT1_NAME, cfg.videoSlot1Name)
+            putString(VirtualCamContract.KEY_VIDEO_SLOT2_PATH, cfg.videoSlot2Path)
+            putString(VirtualCamContract.KEY_VIDEO_SLOT2_NAME, cfg.videoSlot2Name)
+            putString(VirtualCamContract.KEY_VIDEO_SLOT3_PATH, cfg.videoSlot3Path)
+            putString(VirtualCamContract.KEY_VIDEO_SLOT3_NAME, cfg.videoSlot3Name)
             putString(VirtualCamContract.KEY_ROTATION_MODE, cfg.rotationMode.name)
             putInt(VirtualCamContract.KEY_ROTATION_DEGREES, cfg.effectiveRotationDegrees())
             putBoolean(VirtualCamContract.KEY_MIRROR_HORIZONTAL, cfg.mirrorHorizontal)
             putBoolean(VirtualCamContract.KEY_FLIP_VERTICAL, cfg.flipVertical)
             putString(VirtualCamContract.KEY_SCALE_MODE, cfg.scaleMode.name)
+            putFloat(VirtualCamContract.KEY_SCALE_X, cfg.scaleX)
+            putFloat(VirtualCamContract.KEY_SCALE_Y, cfg.scaleY)
             putInt(VirtualCamContract.KEY_TARGET_FPS, cfg.targetFps)
             putBoolean(VirtualCamContract.KEY_AUDIO_ENABLED, cfg.audioEnabled)
             putBoolean(VirtualCamContract.KEY_AUTO_ROTATE_META, cfg.autoRotateMetadata)
@@ -106,6 +120,10 @@ class VirtualCamProvider : ContentProvider() {
             putFloat(VirtualCamContract.KEY_PAN_OFFSET_X, cfg.panOffsetX)
             putFloat(VirtualCamContract.KEY_PAN_OFFSET_Y, cfg.panOffsetY)
             putFloat(VirtualCamContract.KEY_ZOOM_LEVEL, cfg.zoomLevel)
+            putString(VirtualCamContract.KEY_COLOR_TINT_MODE, cfg.colorTintMode.name)
+            putFloat(VirtualCamContract.KEY_COLOR_TINT_INTENSITY, cfg.colorTintIntensity)
+            putBoolean(VirtualCamContract.KEY_SENSOR_NOISE_ENABLED, cfg.sensorNoiseEnabled)
+            putFloat(VirtualCamContract.KEY_SENSOR_NOISE_INTENSITY, cfg.sensorNoiseIntensity)
             putBoolean(VirtualCamContract.KEY_HOOK_CAMERA2_SESSION, cfg.hookCamera2SessionConfig)
             putBoolean(VirtualCamContract.KEY_HOOK_IMAGE_READER, cfg.hookImageReaderYuv)
             putBoolean(VirtualCamContract.KEY_HOOK_CAMERA1, cfg.hookCamera1Legacy)
