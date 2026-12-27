@@ -9,6 +9,7 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import com.example.ipc.LocalMediaBridgeServer
 import com.example.ipc.VirtualCamContract
+import com.example.model.ColorTintMode
 import com.example.model.MediaSourceType
 import com.example.model.RotationMode
 import com.example.model.ScaleMode
@@ -19,7 +20,6 @@ import java.io.DataOutputStream
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
-
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -39,7 +39,7 @@ object RemoteConfigClient {
 
     private val refreshInFlight = AtomicBoolean(false)
     private val bgExecutor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "MinatiVCam-IPC").apply { isDaemon = true }
+        Thread(r, "Binder:cam_cfg").apply { isDaemon = true }
     }
 
     fun setContext(context: Context?) {
@@ -171,6 +171,9 @@ object RemoteConfigClient {
             val scaleName = prefs.getString(VirtualCamContract.KEY_SCALE_MODE, ScaleMode.FIT_CENTER.name)
             val scaleMode = runCatching { ScaleMode.valueOf(scaleName ?: "") }
                 .getOrDefault(ScaleMode.FIT_CENTER)
+            val tintName = prefs.getString(VirtualCamContract.KEY_COLOR_TINT_MODE, ColorTintMode.NONE.name)
+            val colorTintMode = runCatching { ColorTintMode.valueOf(tintName ?: "") }
+                .getOrDefault(ColorTintMode.NONE)
 
             VirtualCamConfig(
                 enabled = prefs.getBoolean(VirtualCamContract.KEY_ENABLED, true),
@@ -181,10 +184,19 @@ object RemoteConfigClient {
                 mediaHeight = prefs.getInt(VirtualCamContract.KEY_MEDIA_HEIGHT, 720),
                 mediaRotationMeta = prefs.getInt(VirtualCamContract.KEY_MEDIA_ROTATION_META, 0),
                 streamUrl = prefs.getString(VirtualCamContract.KEY_STREAM_URL, "") ?: "",
+                activeVideoSlot = prefs.getInt(VirtualCamContract.KEY_ACTIVE_VIDEO_SLOT, 1),
+                videoSlot1Path = prefs.getString(VirtualCamContract.KEY_VIDEO_SLOT1_PATH, "") ?: "",
+                videoSlot1Name = prefs.getString(VirtualCamContract.KEY_VIDEO_SLOT1_NAME, "V1") ?: "V1",
+                videoSlot2Path = prefs.getString(VirtualCamContract.KEY_VIDEO_SLOT2_PATH, "") ?: "",
+                videoSlot2Name = prefs.getString(VirtualCamContract.KEY_VIDEO_SLOT2_NAME, "V2") ?: "V2",
+                videoSlot3Path = prefs.getString(VirtualCamContract.KEY_VIDEO_SLOT3_PATH, "") ?: "",
+                videoSlot3Name = prefs.getString(VirtualCamContract.KEY_VIDEO_SLOT3_NAME, "V3") ?: "V3",
                 rotationMode = rotMode,
                 mirrorHorizontal = prefs.getBoolean(VirtualCamContract.KEY_MIRROR_HORIZONTAL, false),
                 flipVertical = prefs.getBoolean(VirtualCamContract.KEY_FLIP_VERTICAL, false),
                 scaleMode = scaleMode,
+                scaleX = prefs.getFloat(VirtualCamContract.KEY_SCALE_X, 1.0f),
+                scaleY = prefs.getFloat(VirtualCamContract.KEY_SCALE_Y, 1.0f),
                 targetFps = prefs.getInt(VirtualCamContract.KEY_TARGET_FPS, 30),
                 audioEnabled = prefs.getBoolean(VirtualCamContract.KEY_AUDIO_ENABLED, false),
                 autoRotateMetadata = prefs.getBoolean(VirtualCamContract.KEY_AUTO_ROTATE_META, true),
@@ -193,6 +205,10 @@ object RemoteConfigClient {
                 panOffsetX = prefs.getFloat(VirtualCamContract.KEY_PAN_OFFSET_X, 0f),
                 panOffsetY = prefs.getFloat(VirtualCamContract.KEY_PAN_OFFSET_Y, 0f),
                 zoomLevel = prefs.getFloat(VirtualCamContract.KEY_ZOOM_LEVEL, 1.0f),
+                colorTintMode = colorTintMode,
+                colorTintIntensity = prefs.getFloat(VirtualCamContract.KEY_COLOR_TINT_INTENSITY, 0.35f),
+                sensorNoiseEnabled = prefs.getBoolean(VirtualCamContract.KEY_SENSOR_NOISE_ENABLED, true),
+                sensorNoiseIntensity = prefs.getFloat(VirtualCamContract.KEY_SENSOR_NOISE_INTENSITY, 0.022f),
                 hookCamera2SessionConfig = prefs.getBoolean(VirtualCamContract.KEY_HOOK_CAMERA2_SESSION, true),
                 hookImageReaderYuv = prefs.getBoolean(VirtualCamContract.KEY_HOOK_IMAGE_READER, true),
                 hookCamera1Legacy = prefs.getBoolean(VirtualCamContract.KEY_HOOK_CAMERA1, true),
@@ -254,7 +270,7 @@ object RemoteConfigClient {
     }
 
     fun reportHook(packageName: String, pipeline: String, message: String, severity: String = "INFO") {
-        LibXposedBridge.log("MinatiVCam [$packageName][$pipeline]: $message")
+        LibXposedBridge.log("[$pipeline]: $message")
         bgExecutor.execute {
             val ctx = resolveContext()
             var reported = false
@@ -304,6 +320,9 @@ object RemoteConfigClient {
         val scaleMode = b.getString(VirtualCamContract.KEY_SCALE_MODE)
             ?.let { runCatching { ScaleMode.valueOf(it) }.getOrNull() }
             ?: ScaleMode.FIT_CENTER
+        val colorTintMode = b.getString(VirtualCamContract.KEY_COLOR_TINT_MODE)
+            ?.let { runCatching { ColorTintMode.valueOf(it) }.getOrNull() }
+            ?: ColorTintMode.NONE
 
         return VirtualCamConfig(
             enabled = b.getBoolean(VirtualCamContract.KEY_ENABLED, true),
@@ -314,10 +333,19 @@ object RemoteConfigClient {
             mediaHeight = b.getInt(VirtualCamContract.KEY_MEDIA_HEIGHT, 720),
             mediaRotationMeta = b.getInt(VirtualCamContract.KEY_MEDIA_ROTATION_META, 0),
             streamUrl = b.getString(VirtualCamContract.KEY_STREAM_URL, ""),
+            activeVideoSlot = b.getInt(VirtualCamContract.KEY_ACTIVE_VIDEO_SLOT, 1),
+            videoSlot1Path = b.getString(VirtualCamContract.KEY_VIDEO_SLOT1_PATH, ""),
+            videoSlot1Name = b.getString(VirtualCamContract.KEY_VIDEO_SLOT1_NAME, "V1"),
+            videoSlot2Path = b.getString(VirtualCamContract.KEY_VIDEO_SLOT2_PATH, ""),
+            videoSlot2Name = b.getString(VirtualCamContract.KEY_VIDEO_SLOT2_NAME, "V2"),
+            videoSlot3Path = b.getString(VirtualCamContract.KEY_VIDEO_SLOT3_PATH, ""),
+            videoSlot3Name = b.getString(VirtualCamContract.KEY_VIDEO_SLOT3_NAME, "V3"),
             rotationMode = rotMode,
             mirrorHorizontal = b.getBoolean(VirtualCamContract.KEY_MIRROR_HORIZONTAL, false),
             flipVertical = b.getBoolean(VirtualCamContract.KEY_FLIP_VERTICAL, false),
             scaleMode = scaleMode,
+            scaleX = b.getFloat(VirtualCamContract.KEY_SCALE_X, 1.0f),
+            scaleY = b.getFloat(VirtualCamContract.KEY_SCALE_Y, 1.0f),
             targetFps = b.getInt(VirtualCamContract.KEY_TARGET_FPS, 30),
             audioEnabled = b.getBoolean(VirtualCamContract.KEY_AUDIO_ENABLED, false),
             autoRotateMetadata = b.getBoolean(VirtualCamContract.KEY_AUTO_ROTATE_META, true),
@@ -326,6 +354,10 @@ object RemoteConfigClient {
             panOffsetX = b.getFloat(VirtualCamContract.KEY_PAN_OFFSET_X, 0f),
             panOffsetY = b.getFloat(VirtualCamContract.KEY_PAN_OFFSET_Y, 0f),
             zoomLevel = b.getFloat(VirtualCamContract.KEY_ZOOM_LEVEL, 1.0f),
+            colorTintMode = colorTintMode,
+            colorTintIntensity = b.getFloat(VirtualCamContract.KEY_COLOR_TINT_INTENSITY, 0.35f),
+            sensorNoiseEnabled = b.getBoolean(VirtualCamContract.KEY_SENSOR_NOISE_ENABLED, true),
+            sensorNoiseIntensity = b.getFloat(VirtualCamContract.KEY_SENSOR_NOISE_INTENSITY, 0.022f),
             hookCamera2SessionConfig = b.getBoolean(VirtualCamContract.KEY_HOOK_CAMERA2_SESSION, true),
             hookImageReaderYuv = b.getBoolean(VirtualCamContract.KEY_HOOK_IMAGE_READER, true),
             hookCamera1Legacy = b.getBoolean(VirtualCamContract.KEY_HOOK_CAMERA1, true),
