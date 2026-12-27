@@ -29,6 +29,7 @@ object MediaStorageHelper {
     private const val LEGACY_VIDEO_FILE = "vcam_active_video.mp4"
     private const val LEGACY_IMAGE_FILE = "vcam_active_image.png"
     private const val MAX_IMAGE_DIM = 2048
+    private const val MAX_KEPT_VIDEOS = 5
 
     private fun getMediaDir(context: Context): File =
         File(context.filesDir, MEDIA_DIR).apply { mkdirs() }
@@ -107,7 +108,7 @@ object MediaStorageHelper {
                         }
                     } ?: return@withContext null
 
-                    cleanupOldFiles(dir, VIDEO_PREFIX, LEGACY_VIDEO_FILE, keep = dest)
+                    cleanupOldVideos(dir, keepCount = MAX_KEPT_VIDEOS)
 
                     var width = 1280
                     var height = 720
@@ -189,6 +190,15 @@ object MediaStorageHelper {
                 }
             }.getOrNull()
         }
+
+    private fun cleanupOldVideos(dir: File, keepCount: Int) {
+        val videos = dir.listFiles { f ->
+            f.isFile && (f.name.startsWith(VIDEO_PREFIX) || f.name == LEGACY_VIDEO_FILE)
+        }?.sortedByDescending { it.lastModified() } ?: return
+        videos.drop(keepCount).forEach { file ->
+            runCatching { file.delete() }
+        }
+    }
 
     private fun cleanupOldFiles(dir: File, prefix: String, legacyName: String, keep: File) {
         dir.listFiles()?.forEach { file ->
