@@ -41,6 +41,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
+import com.example.model.ColorTintMode
 import com.example.model.LivenessMotion
 import com.example.model.MediaSourceType
 import com.example.model.ScaleMode
@@ -58,10 +59,8 @@ import kotlin.math.min
 
 /**
  * Multi-target OpenGL ES 2.0 + EGL14 + EGLExt + ImageWriter Virtual Frame Engine.
- * - Applies aspect-accurate rotation (0/90/180/270), horizontal mirror, and vertical flip
- *   in normalized texture coordinates + viewport aspect scaling.
- * - Runs zero-copy GPU rendering for preview/recording surfaces and only captures CPU RGBA
- *   snapshots on demand or while an active ImageReader/Camera1 consumer is reading frames.
+ * Supports RGB screen-light reflection, CMOS sensor grain, independent Scale X/Y,
+ * and instant 3-slot video switching (V1 / V2 / V3).
  */
 object VirtualFrameRenderer {
 
@@ -187,7 +186,7 @@ object VirtualFrameRenderer {
 
     fun startIfNeeded() {
         if (running.compareAndSet(false, true)) {
-            val thread = HandlerThread("MinatiVCam-GL").apply { start() }
+            val thread = HandlerThread("RenderThread-EGL").apply { start() }
             glThread = thread
             glHandler = Handler(thread.looper)
             glHandler?.post {
@@ -195,7 +194,7 @@ object VirtualFrameRenderer {
                     initEgl()
                     initShaders()
                 }.onFailure {
-                    LibXposedBridge.log("MinatiVCam GL init failed: ${it.message}")
+                    LibXposedBridge.log("GL init failed: ${it.message}")
                 }
                 eglInitLatch.countDown()
                 scheduleNextFrame()
@@ -270,7 +269,7 @@ object VirtualFrameRenderer {
             pendingSurfaces.remove(surface)
             true
         } else {
-            LibXposedBridge.log("MinatiVCam: eglCreateWindowSurface err=0x${Integer.toHexString(EGL14.eglGetError())}")
+            LibXposedBridge.log("eglCreateWindowSurface err=0x${Integer.toHexString(EGL14.eglGetError())}")
             false
         }
     }
@@ -296,9 +295,8 @@ object VirtualFrameRenderer {
                     width = width.coerceAtLeast(2),
                     height = height.coerceAtLeast(2)
                 )
-                LibXposedBridge.log("MinatiVCam: ImageWriter attached (${width}x$height, max=$safeMax)")
             }.onFailure {
-                LibXposedBridge.log("MinatiVCam: ImageWriter attach failed: ${it.message}")
+                LibXposedBridge.log("ImageWriter attach failed: ${it.message}")
             }
         }
     }
@@ -339,6 +337,7 @@ object VirtualFrameRenderer {
             EGL14.EGL_RED_SIZE, 8,
             EGL14.EGL_GREEN_SIZE, 8,
             EGL14.EGL_BLUE_SIZE, 8,
+            EGL14.EGL_ALPHA_SIZE, 8,
             EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
             EGL14.EGL_NONE
         )
@@ -389,13 +388,31 @@ object VirtualFrameRenderer {
             }
         """.trimIndent()
 
+        val shaderPostProcess = """
+            if (uTintIntensity > 0.001) {
+                vec3 screenBlend = 1.0 - (1.0 - col.rgb) * (1.0 - uTintColor);
+                vec3 lit = mix(col.rgb, screenBlend, uTintIntensity);
+                col.rgb = mix(lit, col.rgb * (0.75 + 0.5 * uTintColor), uTintIntensity * 0.25);
+            }
+            if (uNoiseIntensity > 0.0005) {
+                float grain = fract(sin(dot(vTexCoord + vec2(uTime, uTime * 0.73), vec2(12.9898, 78.233))) * 43758.5453);
+                col.rgb = clamp(col.rgb + vec3((grain - 0.5) * uNoiseIntensity), 0.0, 1.0);
+            }
+        """.trimIndent()
+
         val fsOes = """
             #extension GL_OES_EGL_image_external : require
             precision mediump float;
             varying vec2 vTexCoord;
             uniform samplerExternalOES sTexture;
+            uniform vec3 uTintColor;
+            uniform float uTintIntensity;
+            uniform float uNoiseIntensity;
+            uniform float uTime;
             void main() {
-                gl_FragColor = texture2D(sTexture, vTexCoord);
+                vec4 col = texture2D(sTexture, vTexCoord);
+                $shaderPostProcess
+                gl_FragColor = col;
             }
         """.trimIndent()
 
@@ -403,8 +420,14 @@ object VirtualFrameRenderer {
             precision mediump float;
             varying vec2 vTexCoord;
             uniform sampler2D sTexture;
+            uniform vec3 uTintColor;
+            uniform float uTintIntensity;
+            uniform float uNoiseIntensity;
+            uniform float uTime;
             void main() {
-                gl_FragColor = texture2D(sTexture, vTexCoord);
+                vec4 col = texture2D(sTexture, vTexCoord);
+                $shaderPostProcess
+                gl_FragColor = col;
             }
         """.trimIndent()
 
@@ -464,7 +487,7 @@ object VirtualFrameRenderer {
                 renderRealCameraPassthrough(cfg, forceCpuSnapshot = false)
             }
         }.onFailure {
-            LibXposedBridge.log("MinatiVCam render loop error: ${it.message}")
+            LibXposedBridge.log("render loop error: ${it.message}")
         }
 
         val elapsed = SystemClock.uptimeMillis() - startMs
@@ -554,7 +577,7 @@ object VirtualFrameRenderer {
 
         if (needCpuSnapshot && EGL14.eglMakeCurrent(eglDisplay, pbufferSurface, pbufferSurface, eglContext)) {
             computeTransformMatrices(cfg, isVideoOrStream, pbW, pbH)
-            drawQuad(useOes, activeTexId, pbW, pbH)
+            drawQuad(useOes, activeTexId, pbW, pbH, cfg)
             capturePbufferRgba(pbW, pbH, cfg.configVersion)
         }
 
@@ -584,7 +607,7 @@ object VirtualFrameRenderer {
                 val w = eglDimW[0].coerceAtLeast(1)
                 val h = eglDimH[0].coerceAtLeast(1)
                 computeTransformMatrices(cfg, isVideoOrStream, w, h)
-                drawQuad(useOes, activeTexId, w, h)
+                drawQuad(useOes, activeTexId, w, h, cfg)
                 runCatching { EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurf, ptsNs) }
                 EGL14.eglSwapBuffers(eglDisplay, eglSurf)
             }.getOrDefault(false)
@@ -617,7 +640,7 @@ object VirtualFrameRenderer {
 
         if (needCpuSnapshot && EGL14.eglMakeCurrent(eglDisplay, pbufferSurface, pbufferSurface, eglContext)) {
             Matrix.setIdentityM(mvpMatrix, 0)
-            drawQuad(true, realCamOesTextureId, pbW, pbH)
+            drawQuad(true, realCamOesTextureId, pbW, pbH, cfg = null)
             capturePbufferRgba(pbW, pbH, cfg.configVersion)
         }
         if (imageWriters.isNotEmpty()) {
@@ -654,7 +677,7 @@ object VirtualFrameRenderer {
                     }
                     Matrix.rotateM(mvpMatrix, 0, -rot.toFloat(), 0f, 0f, 1f)
                 }
-                drawQuad(true, realCamOesTextureId, w, h)
+                drawQuad(true, realCamOesTextureId, w, h, cfg = null)
                 runCatching { EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurf, ptsNs) }
                 EGL14.eglSwapBuffers(eglDisplay, eglSurf)
             }.getOrDefault(false)
@@ -733,7 +756,13 @@ object VirtualFrameRenderer {
         }
     }
 
-    private fun drawQuad(isOes: Boolean, texId: Int, targetW: Int, targetH: Int) {
+    private fun drawQuad(
+        isOes: Boolean,
+        texId: Int,
+        targetW: Int,
+        targetH: Int,
+        cfg: VirtualCamConfig?
+    ) {
         GLES20.glViewport(0, 0, targetW, targetH)
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
@@ -746,6 +775,10 @@ object VirtualFrameRenderer {
         val mvpLoc = GLES20.glGetUniformLocation(prog, "uMvpMatrix")
         val texMatLoc = GLES20.glGetUniformLocation(prog, "uTexMatrix")
         val samplerLoc = GLES20.glGetUniformLocation(prog, "sTexture")
+        val tintColorLoc = GLES20.glGetUniformLocation(prog, "uTintColor")
+        val tintIntLoc = GLES20.glGetUniformLocation(prog, "uTintIntensity")
+        val noiseIntLoc = GLES20.glGetUniformLocation(prog, "uNoiseIntensity")
+        val timeLoc = GLES20.glGetUniformLocation(prog, "uTime")
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         if (isOes) {
@@ -756,6 +789,22 @@ object VirtualFrameRenderer {
         GLES20.glUniform1i(samplerLoc, 0)
         GLES20.glUniformMatrix4fv(mvpLoc, 1, false, mvpMatrix, 0)
         GLES20.glUniformMatrix4fv(texMatLoc, 1, false, texMatrix, 0)
+
+        if (cfg != null) {
+            val tint = cfg.colorTintMode
+            val tintAlpha = if (tint == ColorTintMode.NONE) 0f else cfg.colorTintIntensity.coerceIn(0f, 0.85f)
+            GLES20.glUniform3f(tintColorLoc, tint.r, tint.g, tint.b)
+            GLES20.glUniform1f(tintIntLoc, tintAlpha)
+
+            val noise = if (cfg.sensorNoiseEnabled) cfg.sensorNoiseIntensity.coerceIn(0f, 0.08f) else 0f
+            GLES20.glUniform1f(noiseIntLoc, noise)
+            GLES20.glUniform1f(timeLoc, (frameCounter % 10000L) * 0.017f)
+        } else {
+            GLES20.glUniform3f(tintColorLoc, 0f, 0f, 0f)
+            GLES20.glUniform1f(tintIntLoc, 0f)
+            GLES20.glUniform1f(noiseIntLoc, 0f)
+            GLES20.glUniform1f(timeLoc, 0f)
+        }
 
         GLES20.glEnableVertexAttribArray(posLoc)
         GLES20.glVertexAttribPointer(posLoc, 3, GLES20.GL_FLOAT, false, 0, vertexBuffer)
@@ -801,6 +850,8 @@ object VirtualFrameRenderer {
         val screenOffY = (cfg.panOffsetY + live.offsetY).coerceIn(-0.48f, 0.48f)
         val (bufOffX, bufOffY) = screenOffsetToBufferOffset(screenOffX, screenOffY, targetW, targetH)
         val zoom = cfg.zoomLevel.coerceIn(0.5f, 3.0f) * live.zoom
+        val userScaleX = cfg.scaleX.coerceIn(0.4f, 2.5f)
+        val userScaleY = cfg.scaleY.coerceIn(0.4f, 2.5f)
 
         var sx = 1f
         var sy = 1f
@@ -815,10 +866,8 @@ object VirtualFrameRenderer {
         }
         Matrix.setIdentityM(mvpMatrix, 0)
         Matrix.translateM(mvpMatrix, 0, bufOffX * 2f, bufOffY * 2f, 0f)
-        Matrix.scaleM(mvpMatrix, 0, sx * zoom, sy * zoom, 1f)
+        Matrix.scaleM(mvpMatrix, 0, sx * zoom * userScaleX, sy * zoom * userScaleY, 1f)
 
-        // Build userTexMatrix in upright [0,1]x[0,1] coordinate space:
-        // inverse of (MirrorFlip_screen * Rotate_CW(rot + tilt)) = Rotate_CCW(rot + tilt) * MirrorFlip_screen
         Matrix.setIdentityM(userTexMatrix, 0)
         val totalRot = rot.toFloat() + live.tiltDeg
         if (totalRot != 0f || cfg.mirrorHorizontal || cfg.flipVertical) {
@@ -854,7 +903,6 @@ object VirtualFrameRenderer {
         targetW: Int,
         targetH: Int
     ): Pair<Float, Float> {
-        // Portrait EGL SurfaceView targets do not undergo camera sensor->display rotation.
         if (targetH > targetW) {
             return screenX to screenY
         }
@@ -896,7 +944,12 @@ object VirtualFrameRenderer {
     }
 
     private fun ensureMediaSource(cfg: VirtualCamConfig) {
-        val key = "${cfg.sourceType}|${cfg.mediaPath}|${cfg.streamUrl}"
+        val activePath = if (cfg.sourceType == MediaSourceType.VIDEO) {
+            cfg.pathForSlot(cfg.activeVideoSlot).ifBlank { cfg.mediaPath }
+        } else {
+            cfg.mediaPath
+        }
+        val key = "${cfg.sourceType}|${cfg.activeVideoSlot}|$activePath|${cfg.streamUrl}"
         val now = System.currentTimeMillis()
         val needsRetry = when (cfg.sourceType) {
             MediaSourceType.VIDEO -> mediaPlayer == null
@@ -936,7 +989,7 @@ object VirtualFrameRenderer {
 
         when (cfg.sourceType) {
             MediaSourceType.VIDEO -> {
-                val pfd = RemoteConfigClient.openMediaFd(cfg.mediaPath)
+                val pfd = RemoteConfigClient.openMediaFd(activePath)
                 if (pfd != null) {
                     startVideoFromFd(pfd, cfg.audioEnabled)
                 } else {
@@ -948,7 +1001,7 @@ object VirtualFrameRenderer {
                 startLowLatencyRtsp(cfg.streamUrl, cfg.audioEnabled)
             }
             MediaSourceType.IMAGE -> {
-                val pfd = RemoteConfigClient.openMediaFd(cfg.mediaPath)
+                val pfd = RemoteConfigClient.openMediaFd(activePath)
                 if (pfd != null) {
                     runCatching {
                         pfd.use {
@@ -979,12 +1032,7 @@ object VirtualFrameRenderer {
                     ?: return@post
 
                 val loadControl = DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(
-                        100, // minBufferMs
-                        250, // maxBufferMs
-                        50,  // bufferForPlaybackMs
-                        100  // bufferForPlaybackAfterRebufferMs
-                    )
+                    .setBufferDurationsMs(100, 250, 50, 100)
                     .build()
 
                 val player = ExoPlayer.Builder(appContext)
@@ -1016,7 +1064,7 @@ object VirtualFrameRenderer {
                 player.playWhenReady = true
                 exoPlayer = player
             }.onFailure {
-                LibXposedBridge.log("PhantomCam ExoPlayer error: ${it.message}")
+                LibXposedBridge.log("ExoPlayer error: ${it.message}")
             }
         }
     }
@@ -1027,8 +1075,7 @@ object VirtualFrameRenderer {
         runCatching {
             player.setSurface(decoderSurface)
             player.setDataSource(pfd.fileDescriptor)
-            player.setOnErrorListener { _, what, extra ->
-                LibXposedBridge.log("MinatiVCam FD MediaPlayer error ($what/$extra), retrying via Bridge")
+            player.setOnErrorListener { _, _, _ ->
                 releaseMediaPlayer()
                 startVideoFromBridge(audioEnabled)
                 true
@@ -1041,24 +1088,16 @@ object VirtualFrameRenderer {
     }
 
     private fun startVideoFromBridge(audioEnabled: Boolean) {
-        val ds = RemoteConfigClient.openBridgeDataSource()
-        if (ds == null) {
-            LibXposedBridge.log("MinatiVCam: Neither FD nor 127.0.0.1 Bridge available for video")
-            return
-        }
+        val ds = RemoteConfigClient.openBridgeDataSource() ?: return
         val player = MediaPlayer()
         currentBridgeDs = ds
         runCatching {
             player.setSurface(decoderSurface)
             player.setDataSource(ds)
-            player.setOnErrorListener { _, what, extra ->
-                LibXposedBridge.log("MinatiVCam Bridge MediaPlayer error ($what/$extra)")
-                true
-            }
+            player.setOnErrorListener { _, _, _ -> true }
             startLoopingPlayer(player, audioEnabled)
         }.onFailure {
             runCatching { player.release() }
-            LibXposedBridge.log("MinatiVCam Bridge MediaPlayer exception: ${it.message}")
         }
     }
 
@@ -1294,7 +1333,7 @@ object VirtualFrameRenderer {
 
         paint.color = Color.rgb(6, 214, 160)
         paint.textSize = min(w, h) * 0.048f
-        canvas.drawText("Dev: @professorminati • Frame #$frame", w / 2f, h * 0.58f, paint)
+        canvas.drawText("Frame #$frame", w / 2f, h * 0.58f, paint)
 
         val dotX = ((frame * 14) % max(1, w - 80)).toFloat() + 40f
         paint.color = Color.rgb(34, 211, 238)
