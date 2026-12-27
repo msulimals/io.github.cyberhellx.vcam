@@ -78,10 +78,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.model.ColorTintMode
 import com.example.model.MediaSourceType
 import com.example.ui.MinatiUiState
 import com.example.ui.components.VirtualPreviewStage
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -91,9 +93,13 @@ fun StudioScreen(
     onToggleLiveness: () -> Unit,
     onLivenessSpeedChange: (Float) -> Unit,
     onSelectSourceType: (MediaSourceType) -> Unit,
+    onSelectVideoSlot: (Int) -> Unit,
     onPickVideo: () -> Unit,
     onPickImage: () -> Unit,
     onSetStreamUrl: (String) -> Unit,
+    onSelectColorTint: (ColorTintMode) -> Unit,
+    onColorTintIntensityChange: (Float) -> Unit,
+    onToggleSensorNoise: () -> Unit,
     onCycleRotation: () -> Unit,
     onToggleMirror: () -> Unit,
     onToggleFlip: () -> Unit,
@@ -226,6 +232,29 @@ fun StudioScreen(
                         }
                     }
 
+                    // 3-Slot Video Switcher (V1 / V2 / V3)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(1, 2, 3).forEach { slot ->
+                            val isSelected = state.config.activeVideoSlot == slot
+                            val hasFile = state.config.pathForSlot(slot).isNotBlank()
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onSelectVideoSlot(slot) },
+                                label = {
+                                    Text(if (hasFile) "▶ V$slot" else "V$slot (Empty)")
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -239,7 +268,7 @@ fun StudioScreen(
                         ) {
                             Icon(Icons.Rounded.VideoFile, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Select Video")
+                            Text("Load V${state.config.activeVideoSlot}")
                         }
 
                         FilledTonalButton(
@@ -268,6 +297,94 @@ fun StudioScreen(
                             if (state.config.streamUrl.isBlank()) "Configure RTSP / RTMP / HLS Stream"
                             else "Stream: ${state.config.streamUrl}"
                         )
+                    }
+                }
+            }
+        }
+
+        // Stealth CMOS Grain & RGB Screen Reflection Card
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 680.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Stealth & Color Reflection",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Realistic CMOS sensor grain + RGB screen-light reflection",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = state.config.sensorNoiseEnabled,
+                            onCheckedChange = { onToggleSensorNoise() },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
+                                checkedTrackColor = MaterialTheme.colorScheme.secondary
+                            )
+                        )
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ColorTintMode.entries.forEach { mode ->
+                            val selected = state.config.colorTintMode == mode
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSelectColorTint(mode) },
+                                label = { Text(mode.label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            )
+                        }
+                    }
+
+                    if (state.config.colorTintMode != ColorTintMode.NONE) {
+                        val pct = (state.config.colorTintIntensity * 100).roundToInt()
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Reflection Intensity",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "$pct%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Slider(
+                                value = state.config.colorTintIntensity.coerceIn(0.05f, 0.85f),
+                                onValueChange = onColorTintIntensityChange,
+                                valueRange = 0.05f..0.85f
+                            )
+                        }
                     }
                 }
             }
