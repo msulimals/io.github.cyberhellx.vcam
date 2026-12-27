@@ -31,6 +31,8 @@ import com.example.R
 import com.example.data.VirtualCamPreferences
 import com.example.data.VirtualCamRuntimeCache
 import com.example.ipc.VirtualCamContract
+import com.example.model.ColorTintMode
+import com.example.model.MediaSourceType
 import com.example.model.RotationMode
 import com.example.model.VirtualCamConfig
 import kotlinx.coroutines.CoroutineScope
@@ -57,13 +59,31 @@ class FloatingControlService : Service() {
 
     private var miniBubbleView: View? = null
     private var expandedPanelView: View? = null
+
+    // Video Slots (V1 / V2 / V3)
+    private var slot1BtnView: TextView? = null
+    private var slot2BtnView: TextView? = null
+    private var slot3BtnView: TextView? = null
+
+    // Transform buttons
     private var rotBtnView: TextView? = null
     private var mirrorBtnView: TextView? = null
     private var flipBtnView: TextView? = null
     private var livenessBtnView: TextView? = null
+
+    // Position & Zoom
     private var posLabelView: TextView? = null
     private var zoomLabelView: TextView? = null
     private var zoomResetBtnView: TextView? = null
+
+    // Independent Width (ScaleX) & Height (ScaleY)
+    private var scaleWResetBtnView: TextView? = null
+    private var scaleHResetBtnView: TextView? = null
+
+    // Color Reflection (RGB)
+    private var tintIntensityLabelView: TextView? = null
+    private val tintBtnViews = LinkedHashMap<ColorTintMode, TextView>()
+
     private var isExpanded = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -132,6 +152,9 @@ class FloatingControlService : Service() {
         overlayParams = null
         miniBubbleView = null
         expandedPanelView = null
+        slot1BtnView = null
+        slot2BtnView = null
+        slot3BtnView = null
         rotBtnView = null
         mirrorBtnView = null
         flipBtnView = null
@@ -139,6 +162,10 @@ class FloatingControlService : Service() {
         posLabelView = null
         zoomLabelView = null
         zoomResetBtnView = null
+        scaleWResetBtnView = null
+        scaleHResetBtnView = null
+        tintIntensityLabelView = null
+        tintBtnViews.clear()
         isExpanded = false
         isRunningFlow.value = false
     }
@@ -161,7 +188,8 @@ class FloatingControlService : Service() {
         windowManager = wm
 
         val density = resources.displayMetrics.density
-        val minTouch = (48 * density).toInt()
+        val minTouch = (42 * density).toInt()
+        val compactTouch = (36 * density).toInt()
         val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
 
         val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -180,7 +208,7 @@ class FloatingControlService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = if (savedOverlayX >= 0) savedOverlayX else (24 * density).toInt()
-            y = if (savedOverlayY >= 0) savedOverlayY else (180 * density).toInt()
+            y = if (savedOverlayY >= 0) savedOverlayY else (140 * density).toInt()
         }
         overlayParams = params
 
@@ -267,13 +295,13 @@ class FloatingControlService : Service() {
 
         // 1. Compact circular mini floating button
         val miniBubble = TextView(this).apply {
-            text = "VC"
+            text = "PC"
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor("#FF22D3EE"))
             gravity = Gravity.CENTER
-            width = minTouch
-            height = minTouch
+            width = (46 * density).toInt()
+            height = (46 * density).toInt()
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor("#EB0B1220"))
@@ -285,14 +313,14 @@ class FloatingControlService : Service() {
         }
         miniBubbleView = miniBubble
 
-        // 2. Expanded compact panel (Transform + Fine Position D-Pad)
+        // 2. Expanded compact panel
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            setPadding((10 * density).toInt(), (8 * density).toInt(), (10 * density).toInt(), (10 * density).toInt())
+            setPadding((9 * density).toInt(), (6 * density).toInt(), (9 * density).toInt(), (8 * density).toInt())
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#F00B1220"))
-                cornerRadius = 20 * density
+                cornerRadius = 18 * density
                 setStroke((1.5f * density).toInt(), Color.parseColor("#FF22D3EE"))
             }
             elevation = 14 * density
@@ -312,29 +340,40 @@ class FloatingControlService : Service() {
             setTextColor(Color.parseColor("#FFE2E8F0"))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val collapseBtn = makeHeaderIconButton("−", minTouch, density) {
+        val collapseBtn = makeHeaderIconButton("−", compactTouch, density) {
             setExpanded(false, wm)
-        }.apply { contentDescription = "Minimize floating panel" }
-        val closeBtn = makeHeaderIconButton("✕", minTouch, density) {
+        }
+        val closeBtn = makeHeaderIconButton("✕", compactTouch, density) {
             if (VirtualCamRuntimeCache.latest.enabled) {
                 detachFloatingBubble()
             } else {
                 stopSelf()
             }
-        }.apply { contentDescription = "Hide floating button" }
-
+        }
         headerRow.addView(titleTxt)
         headerRow.addView(collapseBtn)
         headerRow.addView(closeBtn)
 
-        // Transform Row (Rotate, Mirror, Flip, Liveness)
+        // Row 1: Video Slots (V1 / V2 / V3)
+        val slotRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, (2 * density).toInt(), 0, (5 * density).toInt())
+        }
+        slot1BtnView = makeChipButton("▶ V1", density, compactTouch) { switchVideoSlot(1) }
+        slot2BtnView = makeChipButton("▶ V2", density, compactTouch) { switchVideoSlot(2) }
+        slot3BtnView = makeChipButton("▶ V3", density, compactTouch) { switchVideoSlot(3) }
+        slotRow.addView(slot1BtnView)
+        slotRow.addView(slot2BtnView)
+        slotRow.addView(slot3BtnView)
+
+        // Row 2: Transform (Rotate, Mirror, Flip, Liveness)
         val transformRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, (2 * density).toInt(), 0, (6 * density).toInt())
+            setPadding(0, 0, 0, (5 * density).toInt())
         }
-
-        val rotBtn = makeChipButton("↻ 0°", density, minTouch) {
+        val rotBtn = makeChipButton("↻ 0°", density, compactTouch) {
             updatePrefs { cfg ->
                 val nextMode = when (cfg.rotationMode) {
                     RotationMode.AUTO, RotationMode.DEG_0 -> RotationMode.DEG_90
@@ -346,15 +385,15 @@ class FloatingControlService : Service() {
             }
         }.also { rotBtnView = it }
 
-        val mirrorBtn = makeChipButton("⇄ Mirror", density, minTouch) {
+        val mirrorBtn = makeChipButton("⇄ Mir", density, compactTouch) {
             updatePrefs { cfg -> cfg.copy(mirrorHorizontal = !cfg.mirrorHorizontal) }
         }.also { mirrorBtnView = it }
 
-        val flipBtn = makeChipButton("⇅ Flip", density, minTouch) {
+        val flipBtn = makeChipButton("⇅ Flp", density, compactTouch) {
             updatePrefs { cfg -> cfg.copy(flipVertical = !cfg.flipVertical) }
         }.also { flipBtnView = it }
 
-        val livenessBtn = makeChipButton("〰 Live", density, minTouch) {
+        val livenessBtn = makeChipButton("〰 Live", density, compactTouch) {
             updatePrefs { cfg -> cfg.copy(livenessEnabled = !cfg.livenessEnabled) }
         }.also { livenessBtnView = it }
 
@@ -363,16 +402,15 @@ class FloatingControlService : Service() {
         transformRow.addView(flipBtn)
         transformRow.addView(livenessBtn)
 
-        // Fine Position Label
+        // Row 3: Fine Position D-Pad
         val posLabel = TextView(this).apply {
-            text = "Position (Slow Nudge): 0%, 0%"
-            textSize = 10.5f
+            text = "Move: 0%, 0%"
+            textSize = 10f
             setTextColor(Color.parseColor("#FF94A3B8"))
             gravity = Gravity.CENTER
-            setPadding(0, (2 * density).toInt(), 0, (4 * density).toInt())
+            setPadding(0, (1 * density).toInt(), 0, (3 * density).toInt())
         }.also { posLabelView = it }
 
-        // Fine Position D-Pad Row (Left, Up, Center, Down, Right)
         val dpadRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -382,45 +420,108 @@ class FloatingControlService : Service() {
         dpadRow.addView(
             makeChipButton("●", density, minTouch) {
                 updatePrefs { cfg -> cfg.copy(panOffsetX = 0f, panOffsetY = 0f) }
-            }.apply { contentDescription = "Reset position to center" }
+            }
         )
         dpadRow.addView(makeNudgeButton("▼", density, minTouch, dx = 0f, dy = -NUDGE_TAP_STEP))
         dpadRow.addView(makeNudgeButton("▶", density, minTouch, dx = NUDGE_TAP_STEP, dy = 0f))
 
-        // Zoom Label & Controls (Zoom Out, Reset 1.00x, Zoom In)
+        // Row 4: Zoom
         val zoomLabel = TextView(this).apply {
             text = "Zoom: 1.00x"
-            textSize = 10.5f
+            textSize = 10f
             setTextColor(Color.parseColor("#FF94A3B8"))
             gravity = Gravity.CENTER
-            setPadding(0, (6 * density).toInt(), 0, (4 * density).toInt())
+            setPadding(0, (5 * density).toInt(), 0, (3 * density).toInt())
         }.also { zoomLabelView = it }
 
         val zoomRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
+        zoomRow.addView(makeRepeatableButton("− Out", density, compactTouch) { zoomBy(-ZOOM_TAP_STEP) })
         zoomRow.addView(
-            makeZoomButton("− Out", density, minTouch, delta = -ZOOM_TAP_STEP)
-                .apply { contentDescription = "Zoom out photo or video" }
-        )
-        zoomRow.addView(
-            makeChipButton("1.00x", density, minTouch) {
+            makeChipButton("1.00x", density, compactTouch) {
                 updatePrefs { cfg -> cfg.copy(zoomLevel = 1.0f) }
-            }.apply { contentDescription = "Reset zoom to 1.00x" }
-                .also { zoomResetBtnView = it }
+            }.also { zoomResetBtnView = it }
         )
-        zoomRow.addView(
-            makeZoomButton("+ In", density, minTouch, delta = ZOOM_TAP_STEP)
-                .apply { contentDescription = "Zoom in photo or video" }
+        zoomRow.addView(makeRepeatableButton("+ In", density, compactTouch) { zoomBy(ZOOM_TAP_STEP) })
+
+        // Row 5: Independent Width (W) & Height (H)
+        val whRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, (5 * density).toInt(), 0, (2 * density).toInt())
+        }
+        whRow.addView(makeRepeatableButton("W−", density, compactTouch) { scaleAxisBy(dx = -SCALE_STEP, dy = 0f) })
+        whRow.addView(
+            makeChipButton("W 1.0", density, compactTouch) {
+                updatePrefs { cfg -> cfg.copy(scaleX = 1.0f) }
+            }.also { scaleWResetBtnView = it }
         )
+        whRow.addView(makeRepeatableButton("W+", density, compactTouch) { scaleAxisBy(dx = SCALE_STEP, dy = 0f) })
+
+        val whRow2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, (3 * density).toInt(), 0, (2 * density).toInt())
+        }
+        whRow2.addView(makeRepeatableButton("H−", density, compactTouch) { scaleAxisBy(dx = 0f, dy = -SCALE_STEP) })
+        whRow2.addView(
+            makeChipButton("H 1.0", density, compactTouch) {
+                updatePrefs { cfg -> cfg.copy(scaleY = 1.0f) }
+            }.also { scaleHResetBtnView = it }
+        )
+        whRow2.addView(makeRepeatableButton("H+", density, compactTouch) { scaleAxisBy(dx = 0f, dy = SCALE_STEP) })
+
+        // Row 6: Color Reflection (RGB Flash) + Intensity
+        val tintLabel = TextView(this).apply {
+            text = "Color Light: Off (35%)"
+            textSize = 10f
+            setTextColor(Color.parseColor("#FF94A3B8"))
+            gravity = Gravity.CENTER
+            setPadding(0, (5 * density).toInt(), 0, (3 * density).toInt())
+        }.also { tintIntensityLabelView = it }
+
+        val tintRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        val tintItems = listOf(
+            ColorTintMode.NONE to "Off",
+            ColorTintMode.RED to "R",
+            ColorTintMode.GREEN to "G",
+            ColorTintMode.BLUE to "B",
+            ColorTintMode.YELLOW to "Y",
+            ColorTintMode.WHITE to "W"
+        )
+        tintItems.forEach { (mode, shortLabel) ->
+            val btn = makeChipButton(shortLabel, density, compactTouch) {
+                updatePrefs { cfg -> cfg.copy(colorTintMode = mode) }
+            }
+            tintBtnViews[mode] = btn
+            tintRow.addView(btn)
+        }
+
+        val tintStrengthRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, (4 * density).toInt(), 0, 0)
+        }
+        tintStrengthRow.addView(makeRepeatableButton("Light −", density, compactTouch) { tintIntensityBy(-0.05f) })
+        tintStrengthRow.addView(makeRepeatableButton("Light +", density, compactTouch) { tintIntensityBy(0.05f) })
 
         panel.addView(headerRow)
+        panel.addView(slotRow)
         panel.addView(transformRow)
         panel.addView(posLabel)
         panel.addView(dpadRow)
         panel.addView(zoomLabel)
         panel.addView(zoomRow)
+        panel.addView(whRow)
+        panel.addView(whRow2)
+        panel.addView(tintLabel)
+        panel.addView(tintRow)
+        panel.addView(tintStrengthRow)
 
         rootContainer.addView(miniBubble)
         rootContainer.addView(panel)
@@ -433,6 +534,23 @@ class FloatingControlService : Service() {
         }.onFailure {
             overlayView = null
             isRunningFlow.value = false
+        }
+    }
+
+    private fun switchVideoSlot(slot: Int) {
+        updatePrefs { cfg ->
+            val slotPath = cfg.pathForSlot(slot)
+            val slotName = cfg.nameForSlot(slot)
+            if (slotPath.isNotBlank()) {
+                cfg.copy(
+                    sourceType = MediaSourceType.VIDEO,
+                    activeVideoSlot = slot,
+                    mediaPath = slotPath,
+                    mediaDisplayName = slotName
+                )
+            } else {
+                cfg.copy(activeVideoSlot = slot)
+            }
         }
     }
 
@@ -490,13 +608,13 @@ class FloatingControlService : Service() {
     ): TextView {
         return TextView(this).apply {
             text = label
-            textSize = 11.5f
+            textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor("#FFE2E8F0"))
             gravity = Gravity.CENTER
             minWidth = minTouch
             minHeight = minTouch
-            setPadding((8 * density).toInt(), 0, (8 * density).toInt(), 0)
+            setPadding((7 * density).toInt(), 0, (7 * density).toInt(), 0)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -516,14 +634,27 @@ class FloatingControlService : Service() {
         dx: Float,
         dy: Float
     ): TextView {
+        return makeRepeatableButton(symbol, density, minTouch) {
+            nudgeBy(dx, dy)
+        }.apply { textSize = 13f }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun makeRepeatableButton(
+        label: String,
+        density: Float,
+        minTouch: Int,
+        action: () -> Unit
+    ): TextView {
         return TextView(this).apply {
-            text = symbol
-            textSize = 13f
+            text = label
+            textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor("#FF22D3EE"))
             gravity = Gravity.CENTER
             minWidth = minTouch
             minHeight = minTouch
+            setPadding((8 * density).toInt(), 0, (8 * density).toInt(), 0)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -534,7 +665,7 @@ class FloatingControlService : Service() {
 
             val repeatRunnable = object : Runnable {
                 override fun run() {
-                    nudgeBy(dx * NUDGE_HOLD_SCALE, dy * NUDGE_HOLD_SCALE)
+                    action()
                     holdHandler.postDelayed(this, NUDGE_REPEAT_MS)
                 }
             }
@@ -542,7 +673,7 @@ class FloatingControlService : Service() {
             setOnTouchListener { _, ev ->
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
-                        nudgeBy(dx, dy)
+                        action()
                         holdHandler.removeCallbacks(repeatRunnable)
                         holdHandler.postDelayed(repeatRunnable, NUDGE_INITIAL_DELAY_MS)
                         true
@@ -565,60 +696,26 @@ class FloatingControlService : Service() {
         }
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun makeZoomButton(
-        label: String,
-        density: Float,
-        minTouch: Int,
-        delta: Float
-    ): TextView {
-        return TextView(this).apply {
-            text = label
-            textSize = 11.5f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#FF22D3EE"))
-            gravity = Gravity.CENTER
-            minWidth = minTouch
-            minHeight = minTouch
-            setPadding((10 * density).toInt(), 0, (10 * density).toInt(), 0)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginEnd = (4 * density).toInt()
-            }
-            background = chipBg(active = false, density = density)
-
-            val repeatRunnable = object : Runnable {
-                override fun run() {
-                    zoomBy(delta * ZOOM_HOLD_SCALE)
-                    holdHandler.postDelayed(this, NUDGE_REPEAT_MS)
-                }
-            }
-
-            setOnTouchListener { _, ev ->
-                when (ev.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        zoomBy(delta)
-                        holdHandler.removeCallbacks(repeatRunnable)
-                        holdHandler.postDelayed(repeatRunnable, NUDGE_INITIAL_DELAY_MS)
-                        true
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        holdHandler.removeCallbacks(repeatRunnable)
-                        true
-                    }
-                    else -> false
-                }
-            }
-        }
-    }
-
     private fun zoomBy(delta: Float) {
         updatePrefs { cfg ->
             val next = (cfg.zoomLevel + delta).coerceIn(MIN_ZOOM, MAX_ZOOM)
-            val rounded = (next * 1000f).roundToInt() / 1000f
+            val rounded = (next * 100f).roundToInt() / 100f
             cfg.copy(zoomLevel = rounded)
+        }
+    }
+
+    private fun scaleAxisBy(dx: Float, dy: Float) {
+        updatePrefs { cfg ->
+            val nx = ((cfg.scaleX + dx).coerceIn(0.4f, 2.5f) * 100f).roundToInt() / 100f
+            val ny = ((cfg.scaleY + dy).coerceIn(0.4f, 2.5f) * 100f).roundToInt() / 100f
+            cfg.copy(scaleX = nx, scaleY = ny)
+        }
+    }
+
+    private fun tintIntensityBy(delta: Float) {
+        updatePrefs { cfg ->
+            val next = ((cfg.colorTintIntensity + delta).coerceIn(0.05f, 0.85f) * 100f).roundToInt() / 100f
+            cfg.copy(colorTintIntensity = next)
         }
     }
 
@@ -628,12 +725,14 @@ class FloatingControlService : Service() {
         }
     }
 
-    private fun chipBg(active: Boolean, density: Float): GradientDrawable {
+    private fun chipBg(active: Boolean, density: Float, activeColorHex: String = "#FF06D6A0"): GradientDrawable {
         return GradientDrawable().apply {
-            cornerRadius = 12 * density
+            cornerRadius = 10 * density
             if (active) {
-                setColor(Color.parseColor("#3306D6A0"))
-                setStroke((1f * density).toInt(), Color.parseColor("#FF06D6A0"))
+                val strokeColor = Color.parseColor(activeColorHex)
+                val fillColor = Color.argb(65, Color.red(strokeColor), Color.green(strokeColor), Color.blue(strokeColor))
+                setColor(fillColor)
+                setStroke((1.2f * density).toInt(), strokeColor)
             } else {
                 setColor(Color.parseColor("#FF162033"))
                 setStroke((1f * density).toInt(), Color.parseColor("#FF334155"))
@@ -643,6 +742,25 @@ class FloatingControlService : Service() {
 
     private fun updateOverlayVisuals(cfg: VirtualCamConfig) {
         val density = resources.displayMetrics.density
+
+        // Video Slots
+        listOf(1 to slot1BtnView, 2 to slot2BtnView, 3 to slot3BtnView).forEach { (slot, view) ->
+            val isActive = cfg.activeVideoSlot == slot && cfg.sourceType == MediaSourceType.VIDEO
+            val hasFile = cfg.pathForSlot(slot).isNotBlank()
+            view?.apply {
+                text = if (hasFile) "▶ V$slot" else "V$slot"
+                setTextColor(
+                    when {
+                        isActive -> Color.parseColor("#FF06D6A0")
+                        hasFile -> Color.parseColor("#FFE2E8F0")
+                        else -> Color.parseColor("#FF64748B")
+                    }
+                )
+                background = chipBg(isActive, density)
+            }
+        }
+
+        // Transform
         val rotDeg = cfg.effectiveRotationDegrees()
         rotBtnView?.apply {
             text = "↻ ${rotDeg}°"
@@ -662,14 +780,47 @@ class FloatingControlService : Service() {
             setTextColor(if (cfg.livenessEnabled) Color.parseColor("#FF06D6A0") else Color.parseColor("#FFE2E8F0"))
             background = chipBg(cfg.livenessEnabled, density)
         }
-        posLabelView?.text = "Move (Slow): ${(cfg.panOffsetX * 100).toInt()}%, ${(cfg.panOffsetY * 100).toInt()}%"
+
+        // Position & Zoom
+        posLabelView?.text = "Move: ${(cfg.panOffsetX * 100).toInt()}%, ${(cfg.panOffsetY * 100).toInt()}%"
         val zoomFormatted = String.format(Locale.US, "%.2fx", cfg.zoomLevel.coerceIn(MIN_ZOOM, MAX_ZOOM))
         val zoomActive = abs(cfg.zoomLevel - 1.0f) > 0.01f
-        zoomLabelView?.text = "Zoom: $zoomFormatted (Tap or Hold)"
+        zoomLabelView?.text = "Zoom: $zoomFormatted"
         zoomResetBtnView?.apply {
             text = zoomFormatted
             setTextColor(if (zoomActive) Color.parseColor("#FF06D6A0") else Color.parseColor("#FFE2E8F0"))
             background = chipBg(zoomActive, density)
+        }
+
+        // Scale X / Y
+        val wActive = abs(cfg.scaleX - 1.0f) > 0.01f
+        scaleWResetBtnView?.apply {
+            text = String.format(Locale.US, "W %.2f", cfg.scaleX)
+            setTextColor(if (wActive) Color.parseColor("#FF06D6A0") else Color.parseColor("#FFE2E8F0"))
+            background = chipBg(wActive, density)
+        }
+        val hActive = abs(cfg.scaleY - 1.0f) > 0.01f
+        scaleHResetBtnView?.apply {
+            text = String.format(Locale.US, "H %.2f", cfg.scaleY)
+            setTextColor(if (hActive) Color.parseColor("#FF06D6A0") else Color.parseColor("#FFE2E8F0"))
+            background = chipBg(hActive, density)
+        }
+
+        // Color Tint
+        val pct = (cfg.colorTintIntensity * 100).roundToInt()
+        tintIntensityLabelView?.text = "Color Light: ${cfg.colorTintMode.label} ($pct%)"
+        tintBtnViews.forEach { (mode, btn) ->
+            val active = cfg.colorTintMode == mode
+            val hex = when (mode) {
+                ColorTintMode.RED -> "#FFFF4D4D"
+                ColorTintMode.GREEN -> "#FF22C55E"
+                ColorTintMode.BLUE -> "#FF3B82F6"
+                ColorTintMode.YELLOW -> "#FFEAB308"
+                ColorTintMode.WHITE -> "#FFFFFFFF"
+                ColorTintMode.NONE -> "#FF06D6A0"
+            }
+            btn.setTextColor(if (active) Color.parseColor(hex) else Color.parseColor("#FFE2E8F0"))
+            btn.background = chipBg(active, density, hex)
         }
     }
 
@@ -702,9 +853,9 @@ class FloatingControlService : Service() {
         )
 
         val statusText = if (livenessOn) {
-            "Virtual Camera + Liveness Active • @TUFS5"
+            "Virtual Camera + Liveness Active"
         } else {
-            "Virtual Camera Engine Ready • @TUFS5"
+            "Virtual Camera Engine Ready"
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -721,12 +872,11 @@ class FloatingControlService : Service() {
         private const val CHANNEL_ID = "minati_vcam_overlay"
         private const val NOTIF_ID = 4041
         private const val NUDGE_TAP_STEP = 0.012f
-        private const val NUDGE_HOLD_SCALE = 0.65f
         private const val NUDGE_INITIAL_DELAY_MS = 260L
         private const val NUDGE_REPEAT_MS = 120L
         private const val MAX_PAN_OFFSET = 0.45f
         private const val ZOOM_TAP_STEP = 0.05f
-        private const val ZOOM_HOLD_SCALE = 0.5f
+        private const val SCALE_STEP = 0.04f
         private const val MIN_ZOOM = 0.5f
         private const val MAX_ZOOM = 3.0f
 
