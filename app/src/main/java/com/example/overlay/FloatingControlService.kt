@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
@@ -40,6 +41,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,7 +54,12 @@ class FloatingControlService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val holdHandler = Handler(Looper.getMainLooper())
+    private val prefs by lazy { VirtualCamPreferences(applicationContext) }
     private var collectJob: Job? = null
+    private var saveJob: Job? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var lastNotifiedLiveness: Boolean? = null
+
     private var windowManager: WindowManager? = null
     private var overlayView: View? = null
     private var overlayParams: WindowManager.LayoutParams? = null
@@ -88,19 +95,34 @@ class FloatingControlService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    @SuppressLint("WakelockTimeout")
     override fun onCreate() {
         super.onCreate()
         isBridgeAliveFlow.value = true
         com.example.ipc.LocalMediaBridgeServer.ensureStarted(this)
         createNotificationChannel()
-        startForegroundWithType(buildNotification(VirtualCamRuntimeCache.latest.livenessEnabled))
+        val initialLiveness = VirtualCamRuntimeCache.latest.livenessEnabled
+        lastNotifiedLiveness = initialLiveness
+        startForegroundWithType(buildNotification(initialLiveness))
+
+        runCatching {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PhantomCam:BridgeLock").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        }
 
         collectJob = serviceScope.launch {
-            VirtualCamPreferences(applicationContext).configFlow.collect { cfg ->
+            prefs.configFlow.collect { cfg ->
+                if (saveJob?.isActive == true) return@collect
                 VirtualCamRuntimeCache.update(cfg)
                 updateOverlayVisuals(cfg)
-                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                nm.notify(NOTIF_ID, buildNotification(cfg.livenessEnabled))
+                if (lastNotifiedLiveness != cfg.livenessEnabled) {
+                    lastNotifiedLiveness = cfg.livenessEnabled
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    nm.notify(NOTIF_ID, buildNotification(cfg.livenessEnabled))
+                }
             }
         }
     }
@@ -139,9 +161,14 @@ class FloatingControlService : Service() {
     override fun onDestroy() {
         isBridgeAliveFlow.value = false
         holdHandler.removeCallbacksAndMessages(null)
+        saveJob?.cancel()
         detachFloatingBubble()
         collectJob?.cancel()
         serviceScope.cancel()
+        runCatching {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+        wakeLock = null
         super.onDestroy()
     }
 
@@ -720,8 +747,25 @@ class FloatingControlService : Service() {
     }
 
     private fun updatePrefs(transform: (VirtualCamConfig) -> VirtualCamConfig) {
-        serviceScope.launch {
-            VirtualCamPreferences(applicationContext).update(transform)
+        val current = VirtualCamRuntimeCache.latest
+        val updated = transform(current).let { next ->
+            next.copy(configVersion = maxOf(current.configVersion + 1L, next.configVersion))
+        }
+        VirtualCamRuntimeCache.update(updated)
+        updateOverlayVisuals(updated)
+
+        if (lastNotifiedLiveness != updated.livenessEnabled) {
+            lastNotifiedLiveness = updated.livenessEnabled
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIF_ID, buildNotification(updated.livenessEnabled))
+        }
+
+        saveJob?.cancel()
+        saveJob = serviceScope.launch(Dispatchers.IO) {
+            delay(150L)
+            runCatching {
+                prefs.update { updated }
+            }
         }
     }
 
