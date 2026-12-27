@@ -11,6 +11,7 @@ import com.example.data.VirtualCamPreferences
 import com.example.data.VirtualCamRuntimeCache
 import com.example.ipc.LocalMediaBridgeServer
 import com.example.ipc.VirtualCamContract
+import com.example.model.ColorTintMode
 import com.example.model.HookLogEntry
 import com.example.model.LogSeverity
 import com.example.model.MediaSourceType
@@ -77,7 +78,7 @@ class MinatiVCamViewModel(application: Application) : AndroidViewModel(applicati
         HookLogRepository.addLog(
             packageName = application.packageName,
             pipeline = "System",
-            message = "Phantom Cam initialized (Android ${Build.VERSION.RELEASE} / API ${Build.VERSION.SDK_INT}) • LSPosed Scope active • Dev @TUFS5",
+            message = "Phantom Cam initialized (Android ${Build.VERSION.RELEASE} / API ${Build.VERSION.SDK_INT})",
             severity = LogSeverity.INFO
         )
     }
@@ -123,8 +124,29 @@ class MinatiVCamViewModel(application: Application) : AndroidViewModel(applicati
     fun setLivenessSpeed(speed: Float) {
         val clamped = speed.coerceIn(0.3f, 3.0f)
         viewModelScope.launch {
+            prefs.update { cfg -> cfg.copy(livenessSpeed = clamped) }
+        }
+    }
+
+    fun selectVideoSlot(slot: Int) {
+        val safeSlot = slot.coerceIn(1, 3)
+        viewModelScope.launch {
             prefs.update { cfg ->
-                cfg.copy(livenessSpeed = clamped)
+                val slotPath = cfg.pathForSlot(safeSlot)
+                val slotName = cfg.nameForSlot(safeSlot)
+                if (slotPath.isNotBlank()) {
+                    cfg.copy(
+                        sourceType = MediaSourceType.VIDEO,
+                        activeVideoSlot = safeSlot,
+                        mediaPath = slotPath,
+                        mediaDisplayName = slotName
+                    )
+                } else {
+                    cfg.copy(
+                        sourceType = MediaSourceType.VIDEO,
+                        activeVideoSlot = safeSlot
+                    )
+                }
             }
         }
     }
@@ -153,7 +175,14 @@ class MinatiVCamViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 when (type) {
                     MediaSourceType.VIDEO -> {
-                        if (probedVideo != null) {
+                        val slotPath = cur.pathForSlot(cur.activeVideoSlot)
+                        if (slotPath.isNotBlank()) {
+                            base.copy(
+                                sourceType = type,
+                                mediaPath = slotPath,
+                                mediaDisplayName = cur.nameForSlot(cur.activeVideoSlot)
+                            )
+                        } else if (probedVideo != null) {
                             base.copy(
                                 sourceType = type,
                                 mediaPath = probedVideo.localPath,
@@ -186,26 +215,34 @@ class MinatiVCamViewModel(application: Application) : AndroidViewModel(applicati
 
     fun importVideoUri(uri: Uri) {
         viewModelScope.launch {
+            val targetSlot = uiState.value.config.activeVideoSlot.coerceIn(1, 3)
             val info = MediaStorageHelper.importMedia(getApplication(), uri, isVideo = true)
             if (info != null) {
-                prefs.update {
-                    it.resetFrameAdjustments().copy(
+                prefs.update { cur ->
+                    val base = cur.resetFrameAdjustments().copy(
                         sourceType = MediaSourceType.VIDEO,
+                        activeVideoSlot = targetSlot,
                         mediaPath = info.localPath,
                         mediaDisplayName = info.displayName,
                         mediaWidth = info.width,
                         mediaHeight = info.height,
                         mediaRotationMeta = info.rotationDegrees
                     )
+                    when (targetSlot) {
+                        1 -> base.copy(videoSlot1Path = info.localPath, videoSlot1Name = info.displayName)
+                        2 -> base.copy(videoSlot2Path = info.localPath, videoSlot2Name = info.displayName)
+                        3 -> base.copy(videoSlot3Path = info.localPath, videoSlot3Name = info.displayName)
+                        else -> base
+                    }
                 }
                 FloatingControlService.startBridge(getApplication())
                 HookLogRepository.addLog(
                     getApplication<Application>().packageName,
                     "Media",
-                    "Loaded video: ${info.displayName} (${info.width}x${info.height}, meta ${info.rotationDegrees}°)",
+                    "Loaded V$targetSlot: ${info.displayName} (${info.width}x${info.height})",
                     LogSeverity.SUCCESS
                 )
-                statusMessage.value = "Loaded ${info.displayName}"
+                statusMessage.value = "Loaded V$targetSlot: ${info.displayName}"
             } else {
                 statusMessage.value = "Failed to import selected video"
             }
@@ -264,10 +301,35 @@ class MinatiVCamViewModel(application: Application) : AndroidViewModel(applicati
         mirrorHorizontal = false,
         flipVertical = false,
         scaleMode = ScaleMode.FIT_CENTER,
+        scaleX = 1.0f,
+        scaleY = 1.0f,
         panOffsetX = 0f,
         panOffsetY = 0f,
         zoomLevel = 1.0f
     )
+
+    fun setColorTintMode(mode: ColorTintMode) {
+        viewModelScope.launch { prefs.update { it.copy(colorTintMode = mode) } }
+    }
+
+    fun setColorTintIntensity(intensity: Float) {
+        val clamped = intensity.coerceIn(0.05f, 0.85f)
+        viewModelScope.launch { prefs.update { it.copy(colorTintIntensity = clamped) } }
+    }
+
+    fun toggleSensorNoise() {
+        viewModelScope.launch { prefs.update { it.copy(sensorNoiseEnabled = !it.sensorNoiseEnabled) } }
+    }
+
+    fun setScaleX(sx: Float) {
+        val clamped = sx.coerceIn(0.4f, 2.5f)
+        viewModelScope.launch { prefs.update { it.copy(scaleX = clamped) } }
+    }
+
+    fun setScaleY(sy: Float) {
+        val clamped = sy.coerceIn(0.4f, 2.5f)
+        viewModelScope.launch { prefs.update { it.copy(scaleY = clamped) } }
+    }
 
     fun cycleRotation() {
         viewModelScope.launch {
