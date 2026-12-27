@@ -58,23 +58,25 @@ object LocalMediaBridgeServer {
 
     private fun handleClient(ctx: Context, socket: Socket) {
         var openRaf: RandomAccessFile? = null
-        var openRafPath: String? = null
+        var pinnedFile: File? = null
+        var pinnedFileLen = -1L
         try {
             socket.use { s ->
-                s.soTimeout = 5000
+                s.tcpNoDelay = true
+                s.sendBufferSize = 256 * 1024
+                s.soTimeout = 15000
                 val input = DataInputStream(s.getInputStream())
                 val output = DataOutputStream(s.getOutputStream())
-                var cachedFile: File? = null
-                var cachedFileAtMs = 0L
                 var readBuf = ByteArray(256 * 1024)
 
-                fun getActiveFileFast(force: Boolean = false): File? {
-                    val now = android.os.SystemClock.uptimeMillis()
-                    if (force || cachedFile == null || (now - cachedFileAtMs) >= 400L) {
-                        cachedFile = resolveActiveFile(ctx)
-                        cachedFileAtMs = now
-                    }
-                    return cachedFile
+                fun ensurePinnedFile(): Boolean {
+                    if (pinnedFile != null && openRaf != null) return true
+                    val f = resolveActiveFile(ctx) ?: return false
+                    if (!f.exists()) return false
+                    pinnedFile = f
+                    pinnedFileLen = f.length()
+                    openRaf = RandomAccessFile(f, "r")
+                    return pinnedFileLen > 0L
                 }
 
                 while (true) {
@@ -109,26 +111,25 @@ object LocalMediaBridgeServer {
                         }
 
                         CMD_SIZE -> {
-                            val file = getActiveFileFast(force = true)
-                            output.writeLong(if (file != null && file.exists()) file.length() else -1L)
+                            // Pin the active file for the lifetime of this media socket
+                            runCatching { openRaf?.close() }
+                            openRaf = null
+                            pinnedFile = null
+                            pinnedFileLen = -1L
+                            val ok = runCatching { ensurePinnedFile() }.getOrDefault(false)
+                            output.writeLong(if (ok) pinnedFileLen else -1L)
                             output.flush()
                         }
 
                         CMD_READ -> {
                             val pos = input.readLong()
                             val reqLen = input.readInt().coerceIn(0, 1024 * 1024)
-                            val file = getActiveFileFast(force = false)
-                            val fileLen = if (file != null && file.exists()) file.length() else -1L
-                            if (file == null || fileLen <= 0L || pos < 0 || pos >= fileLen) {
+                            val ready = runCatching { ensurePinnedFile() }.getOrDefault(false)
+                            if (!ready || pos < 0 || pos >= pinnedFileLen) {
                                 output.writeInt(-1)
                                 output.flush()
                             } else {
-                                if (openRafPath != file.absolutePath || openRaf == null) {
-                                    runCatching { openRaf?.close() }
-                                    openRaf = RandomAccessFile(file, "r")
-                                    openRafPath = file.absolutePath
-                                }
-                                val avail = (fileLen - pos).coerceAtMost(reqLen.toLong()).toInt()
+                                val avail = (pinnedFileLen - pos).coerceAtMost(reqLen.toLong()).toInt()
                                 if (avail > readBuf.size) {
                                     readBuf = ByteArray(avail)
                                 }
