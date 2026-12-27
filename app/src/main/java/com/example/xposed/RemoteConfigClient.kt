@@ -29,7 +29,7 @@ data class RemoteConfigSnapshot(
 )
 
 object RemoteConfigClient {
-    private const val CACHE_TTL_MS = 80L
+    private const val CACHE_TTL_MS = 250L
 
     @Volatile
     private var cached: RemoteConfigSnapshot? = null
@@ -147,8 +147,8 @@ object RemoteConfigClient {
         return runCatching {
             Socket().use { s ->
                 s.tcpNoDelay = true
-                s.connect(InetSocketAddress("127.0.0.1", LocalMediaBridgeServer.PORT), 120)
-                s.soTimeout = 300
+                s.connect(InetSocketAddress("127.0.0.1", LocalMediaBridgeServer.PORT), 150)
+                s.soTimeout = 400
                 val out = DataOutputStream(s.getOutputStream())
                 val inp = DataInputStream(s.getInputStream())
                 out.writeInt(LocalMediaBridgeServer.CMD_GET_CONFIG)
@@ -295,8 +295,8 @@ object RemoteConfigClient {
                 runCatching {
                     Socket().use { s ->
                         s.tcpNoDelay = true
-                        s.connect(InetSocketAddress("127.0.0.1", LocalMediaBridgeServer.PORT), 120)
-                        s.soTimeout = 300
+                        s.connect(InetSocketAddress("127.0.0.1", LocalMediaBridgeServer.PORT), 150)
+                        s.soTimeout = 400
                         val out = DataOutputStream(s.getOutputStream())
                         val inp = DataInputStream(s.getInputStream())
                         out.writeInt(LocalMediaBridgeServer.CMD_REPORT_HOOK)
@@ -370,9 +370,13 @@ object RemoteConfigClient {
     }
 
     private class BridgeMediaDataSource : MediaDataSource() {
+        private val readAheadSize = 256 * 1024
         private var socket: Socket? = null
         private var input: DataInputStream? = null
         private var output: DataOutputStream? = null
+        private var cacheBuf: ByteArray? = null
+        private var cacheStart: Long = -1L
+        private var cacheLen: Int = 0
         private val cachedSize: Long by lazy { querySize() }
 
         @Synchronized
@@ -381,8 +385,9 @@ object RemoteConfigClient {
             return runCatching {
                 val s = Socket()
                 s.tcpNoDelay = true
-                s.connect(InetSocketAddress("127.0.0.1", LocalMediaBridgeServer.PORT), 300)
-                s.soTimeout = 1500
+                s.receiveBufferSize = readAheadSize
+                s.connect(InetSocketAddress("127.0.0.1", LocalMediaBridgeServer.PORT), 400)
+                s.soTimeout = 2500
                 socket = s
                 input = DataInputStream(s.getInputStream())
                 output = DataOutputStream(s.getOutputStream())
@@ -403,25 +408,55 @@ object RemoteConfigClient {
             }
         }
 
-        override fun getSize(): Long = cachedSize
-
-        @Synchronized
-        override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
-            if (size <= 0) return 0
+        private fun readFromSocket(position: Long, dst: ByteArray, offset: Int, length: Int): Int {
             if (!ensureConnected()) return -1
             return runCatching {
                 output!!.writeInt(LocalMediaBridgeServer.CMD_READ)
                 output!!.writeLong(position)
-                output!!.writeInt(size)
+                output!!.writeInt(length)
                 output!!.flush()
                 val read = input!!.readInt()
                 if (read <= 0) return@runCatching -1
-                input!!.readFully(buffer, offset, read)
+                input!!.readFully(dst, offset, read)
                 read
             }.getOrElse {
                 close()
                 -1
             }
+        }
+
+        override fun getSize(): Long = cachedSize
+
+        @Synchronized
+        override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+            if (size <= 0) return 0
+            if (cachedSize > 0 && position >= cachedSize) return -1
+
+            val buf = cacheBuf
+            if (buf != null && cacheStart >= 0L && position >= cacheStart && position < cacheStart + cacheLen) {
+                val localOffset = (position - cacheStart).toInt()
+                val available = cacheLen - localOffset
+                val toCopy = minOf(size, available)
+                System.arraycopy(buf, localOffset, buffer, offset, toCopy)
+                return toCopy
+            }
+
+            if (size >= readAheadSize) {
+                return readFromSocket(position, buffer, offset, size)
+            }
+
+            val targetBuf = cacheBuf ?: ByteArray(readAheadSize).also { cacheBuf = it }
+            val read = readFromSocket(position, targetBuf, 0, readAheadSize)
+            if (read <= 0) {
+                cacheStart = -1L
+                cacheLen = 0
+                return -1
+            }
+            cacheStart = position
+            cacheLen = read
+            val toCopy = minOf(size, read)
+            System.arraycopy(targetBuf, 0, buffer, offset, toCopy)
+            return toCopy
         }
 
         @Synchronized
@@ -430,6 +465,9 @@ object RemoteConfigClient {
             socket = null
             input = null
             output = null
+            cacheStart = -1L
+            cacheLen = 0
+            cacheBuf = null
         }
     }
 }
