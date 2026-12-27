@@ -29,7 +29,7 @@ data class RemoteConfigSnapshot(
 )
 
 object RemoteConfigClient {
-    private const val CACHE_TTL_MS = 350L
+    private const val CACHE_TTL_MS = 80L
 
     @Volatile
     private var cached: RemoteConfigSnapshot? = null
@@ -146,8 +146,9 @@ object RemoteConfigClient {
     private fun fetchConfigFromBridgeSync(): VirtualCamConfig? {
         return runCatching {
             Socket().use { s ->
-                s.connect(InetSocketAddress("127.0.0.1", LocalMediaBridgeServer.PORT), 250)
-                s.soTimeout = 1000
+                s.tcpNoDelay = true
+                s.connect(InetSocketAddress("127.0.0.1", LocalMediaBridgeServer.PORT), 120)
+                s.soTimeout = 300
                 val out = DataOutputStream(s.getOutputStream())
                 val inp = DataInputStream(s.getInputStream())
                 out.writeInt(LocalMediaBridgeServer.CMD_GET_CONFIG)
@@ -293,8 +294,9 @@ object RemoteConfigClient {
             if (!reported) {
                 runCatching {
                     Socket().use { s ->
-                        s.connect(InetSocketAddress("127.0.0.1", LocalMediaBridgeServer.PORT), 250)
-                        s.soTimeout = 600
+                        s.tcpNoDelay = true
+                        s.connect(InetSocketAddress("127.0.0.1", LocalMediaBridgeServer.PORT), 120)
+                        s.soTimeout = 300
                         val out = DataOutputStream(s.getOutputStream())
                         val inp = DataInputStream(s.getInputStream())
                         out.writeInt(LocalMediaBridgeServer.CMD_REPORT_HOOK)
@@ -378,8 +380,9 @@ object RemoteConfigClient {
             if (socket != null && socket?.isConnected == true && socket?.isClosed == false) return true
             return runCatching {
                 val s = Socket()
-                s.connect(InetSocketAddress("127.0.0.1", LocalMediaBridgeServer.PORT), 600)
-                s.soTimeout = 3000
+                s.tcpNoDelay = true
+                s.connect(InetSocketAddress("127.0.0.1", LocalMediaBridgeServer.PORT), 300)
+                s.soTimeout = 1500
                 socket = s
                 input = DataInputStream(s.getInputStream())
                 output = DataOutputStream(s.getOutputStream())
