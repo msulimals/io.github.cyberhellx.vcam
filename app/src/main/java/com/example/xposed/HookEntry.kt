@@ -130,6 +130,8 @@ class HookEntry : XposedModule() {
                 .onFailure { LibXposedBridge.log("MediaCodecHookEngine error in $pkg: ${it.message}") }
             runCatching { Camera1HookEngine.install(pkg) }
                 .onFailure { LibXposedBridge.log("Camera1HookEngine error in $pkg: ${it.message}") }
+            runCatching { AudioRecordHookEngine.install(pkg) }
+                .onFailure { LibXposedBridge.log("AudioRecordHookEngine error in $pkg: ${it.message}") }
             val apiVer = LibXposedBridge.getApiVersion()
             LibXposedBridge.log("Phantom Cam (@TUFS5) hooked package (API $apiVer): $pkg")
             RemoteConfigClient.reportHook(
