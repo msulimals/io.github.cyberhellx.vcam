@@ -251,6 +251,7 @@ fun MinatiVCamApp(viewModel: MinatiVCamViewModel = viewModel()) {
                             onToggleLiveness = viewModel::toggleLiveness,
                             onLivenessSpeedChange = viewModel::setLivenessSpeed,
                             onSelectSourceType = viewModel::selectSourceType,
+                            onSelectVideoSlot = viewModel::selectVideoSlot,
                             onPickVideo = {
                                 videoPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
@@ -262,6 +263,9 @@ fun MinatiVCamApp(viewModel: MinatiVCamViewModel = viewModel()) {
                                 )
                             },
                             onSetStreamUrl = viewModel::setStreamUrl,
+                            onSelectColorTint = viewModel::setColorTintMode,
+                            onColorTintIntensityChange = viewModel::setColorTintIntensity,
+                            onToggleSensorNoise = viewModel::toggleSensorNoise,
                             onCycleRotation = viewModel::cycleRotation,
                             onToggleMirror = viewModel::toggleMirror,
                             onToggleFlip = viewModel::toggleFlip,
