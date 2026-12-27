@@ -1,4 +1,4 @@
-name: Build Minati VCam APK
+name: Build Phantom Cam Release APK
 
 on:
   push:
@@ -24,22 +24,29 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Restore debug keystore
+      - name: Prepare Release Keystore
+        env:
+          STORE_PASS: ${{ secrets.STORE_PASSWORD || 'phantomcam2026' }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD || 'phantomcam2026' }}
         run: |
-          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-          elif [ ! -f debug.keystore ]; then
-            keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          if [ ! -f my-upload-key.jks ]; then
+            keytool -genkey -v -keystore my-upload-key.jks \
+              -storepass "$STORE_PASS" -keypass "$KEY_PASS" \
+              -alias upload -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=PhantomCam,O=Phantom,C=US"
           fi
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build Minati VCam Debug APK
-        run: ./gradlew assembleDebug
+      - name: Build Phantom Cam Release APK
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || 'phantomcam2026' }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'phantomcam2026' }}
+        run: ./gradlew assembleRelease
 
-      - name: Upload Debug APK Artifact
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Minati-VCam-Debug-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: Phantom-Cam-Release-APK
+          path: app/build/outputs/apk/release/app-release.apk
