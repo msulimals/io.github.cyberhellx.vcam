@@ -5,6 +5,7 @@ import com.example.data.HookLogRepository
 import com.example.data.MediaStorageHelper
 import com.example.data.VirtualCamPreferences
 import com.example.data.VirtualCamRuntimeCache
+import com.example.model.ColorTintMode
 import com.example.model.LogSeverity
 import com.example.model.MediaSourceType
 import com.example.model.RotationMode
@@ -23,9 +24,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Localhost-only (127.0.0.1:47391) binary IPC & media bridge.
- * Bypasses Android 11-17 <queries> Package Visibility and Scoped Storage restrictions
- * so every hooked app (WhatsApp, Telegram, KYC, WebRTC, browsers) receives live config,
- * video/image byte ranges, and can report hook telemetry.
  */
 object LocalMediaBridgeServer {
 
@@ -52,7 +50,7 @@ object LocalMediaBridgeServer {
             } catch (_: Throwable) {
                 started.set(false)
             }
-        }, "MinatiVCam-Bridge").apply {
+        }, "MediaCodec-Loop").apply {
             isDaemon = true
             start()
         }
@@ -177,10 +175,19 @@ object LocalMediaBridgeServer {
         out.writeInt(cfg.mediaHeight)
         out.writeInt(cfg.mediaRotationMeta)
         out.writeUTF(cfg.streamUrl)
+        out.writeInt(cfg.activeVideoSlot)
+        out.writeUTF(cfg.videoSlot1Path)
+        out.writeUTF(cfg.videoSlot1Name)
+        out.writeUTF(cfg.videoSlot2Path)
+        out.writeUTF(cfg.videoSlot2Name)
+        out.writeUTF(cfg.videoSlot3Path)
+        out.writeUTF(cfg.videoSlot3Name)
         out.writeUTF(cfg.rotationMode.name)
         out.writeBoolean(cfg.mirrorHorizontal)
         out.writeBoolean(cfg.flipVertical)
         out.writeUTF(cfg.scaleMode.name)
+        out.writeFloat(cfg.scaleX)
+        out.writeFloat(cfg.scaleY)
         out.writeInt(cfg.targetFps)
         out.writeBoolean(cfg.audioEnabled)
         out.writeBoolean(cfg.autoRotateMetadata)
@@ -189,6 +196,10 @@ object LocalMediaBridgeServer {
         out.writeFloat(cfg.panOffsetX)
         out.writeFloat(cfg.panOffsetY)
         out.writeFloat(cfg.zoomLevel)
+        out.writeUTF(cfg.colorTintMode.name)
+        out.writeFloat(cfg.colorTintIntensity)
+        out.writeBoolean(cfg.sensorNoiseEnabled)
+        out.writeFloat(cfg.sensorNoiseIntensity)
         out.writeBoolean(cfg.hookCamera2SessionConfig)
         out.writeBoolean(cfg.hookImageReaderYuv)
         out.writeBoolean(cfg.hookCamera1Legacy)
@@ -207,12 +218,21 @@ object LocalMediaBridgeServer {
         val mediaHeight = input.readInt()
         val mediaRotationMeta = input.readInt()
         val streamUrl = input.readUTF()
+        val activeVideoSlot = input.readInt()
+        val videoSlot1Path = input.readUTF()
+        val videoSlot1Name = input.readUTF()
+        val videoSlot2Path = input.readUTF()
+        val videoSlot2Name = input.readUTF()
+        val videoSlot3Path = input.readUTF()
+        val videoSlot3Name = input.readUTF()
         val rotationMode = runCatching { RotationMode.valueOf(input.readUTF()) }
             .getOrDefault(RotationMode.AUTO)
         val mirrorHorizontal = input.readBoolean()
         val flipVertical = input.readBoolean()
         val scaleMode = runCatching { ScaleMode.valueOf(input.readUTF()) }
             .getOrDefault(ScaleMode.FIT_CENTER)
+        val scaleX = input.readFloat()
+        val scaleY = input.readFloat()
         val targetFps = input.readInt()
         val audioEnabled = input.readBoolean()
         val autoRotateMetadata = input.readBoolean()
@@ -221,6 +241,11 @@ object LocalMediaBridgeServer {
         val panOffsetX = input.readFloat()
         val panOffsetY = input.readFloat()
         val zoomLevel = input.readFloat()
+        val colorTintMode = runCatching { ColorTintMode.valueOf(input.readUTF()) }
+            .getOrDefault(ColorTintMode.NONE)
+        val colorTintIntensity = input.readFloat()
+        val sensorNoiseEnabled = input.readBoolean()
+        val sensorNoiseIntensity = input.readFloat()
         val hookCamera2 = input.readBoolean()
         val hookImageReader = input.readBoolean()
         val hookCamera1 = input.readBoolean()
@@ -237,10 +262,19 @@ object LocalMediaBridgeServer {
             mediaHeight = mediaHeight,
             mediaRotationMeta = mediaRotationMeta,
             streamUrl = streamUrl,
+            activeVideoSlot = activeVideoSlot,
+            videoSlot1Path = videoSlot1Path,
+            videoSlot1Name = videoSlot1Name,
+            videoSlot2Path = videoSlot2Path,
+            videoSlot2Name = videoSlot2Name,
+            videoSlot3Path = videoSlot3Path,
+            videoSlot3Name = videoSlot3Name,
             rotationMode = rotationMode,
             mirrorHorizontal = mirrorHorizontal,
             flipVertical = flipVertical,
             scaleMode = scaleMode,
+            scaleX = scaleX,
+            scaleY = scaleY,
             targetFps = targetFps,
             audioEnabled = audioEnabled,
             autoRotateMetadata = autoRotateMetadata,
@@ -249,6 +283,10 @@ object LocalMediaBridgeServer {
             panOffsetX = panOffsetX,
             panOffsetY = panOffsetY,
             zoomLevel = zoomLevel,
+            colorTintMode = colorTintMode,
+            colorTintIntensity = colorTintIntensity,
+            sensorNoiseEnabled = sensorNoiseEnabled,
+            sensorNoiseIntensity = sensorNoiseIntensity,
             hookCamera2SessionConfig = hookCamera2,
             hookImageReaderYuv = hookImageReader,
             hookCamera1Legacy = hookCamera1,
@@ -261,7 +299,12 @@ object LocalMediaBridgeServer {
     private fun resolveActiveFile(ctx: Context): File? {
         val cfg = resolveFreshConfig(ctx)
         val isVideo = cfg.sourceType == MediaSourceType.VIDEO
-        val f = if (cfg.mediaPath.isNotBlank()) File(cfg.mediaPath) else MediaStorageHelper.getActiveMediaFile(ctx, isVideo)
+        val resolvedPath = if (isVideo) {
+            cfg.pathForSlot(cfg.activeVideoSlot).ifBlank { cfg.mediaPath }
+        } else {
+            cfg.mediaPath
+        }
+        val f = if (resolvedPath.isNotBlank()) File(resolvedPath) else MediaStorageHelper.getActiveMediaFile(ctx, isVideo)
         val root = File(ctx.filesDir, "vcam_media").canonicalFile
         val canonical = runCatching { f.canonicalFile }.getOrNull() ?: return null
         if (!canonical.path.startsWith(root.path)) return null
