@@ -52,15 +52,17 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.min
 
 /**
  * Multi-target OpenGL ES 2.0 + EGL14 + EGLExt + ImageWriter Virtual Frame Engine.
  * Supports RGB screen-light reflection, CMOS sensor grain, independent Scale X/Y,
- * and instant 3-slot video switching (V1 / V2 / V3).
+ * and smooth non-blocking 3-slot video switching (V1 / V2 / V3).
  */
 object VirtualFrameRenderer {
 
@@ -70,6 +72,11 @@ object VirtualFrameRenderer {
     private val running = AtomicBoolean(false)
     private var glThread: HandlerThread? = null
     private var glHandler: Handler? = null
+
+    private val mediaSwitchExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "MediaCodec-Loop").apply { isDaemon = true }
+    }
+    private val mediaSwitchGen = AtomicLong(0L)
 
     private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
     private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
@@ -124,11 +131,15 @@ object VirtualFrameRenderer {
     @Volatile
     private var lastDisplayRotCheckMs = 0L
 
+    @Volatile
     private var mediaPlayer: MediaPlayer? = null
     @Volatile
     private var exoPlayer: ExoPlayer? = null
+    @Volatile
     private var currentPfd: ParcelFileDescriptor? = null
+    @Volatile
     private var currentBridgeDs: MediaDataSource? = null
+    @Volatile
     private var lastAudioEnabled: Boolean? = null
 
     @Volatile
@@ -136,9 +147,12 @@ object VirtualFrameRenderer {
     @Volatile
     private var actualVideoH = 0
 
+    @Volatile
     private var cachedBitmap: Bitmap? = null
     private var uploadedBitmapRef: Bitmap? = null
     private var cachedSourceKey: String = ""
+    private var lastSourceType: MediaSourceType? = null
+    @Volatile
     private var nextMediaRetryAtMs: Long = 0L
     private var frameCounter = 0L
 
@@ -968,53 +982,82 @@ object VirtualFrameRenderer {
             }
             return
         }
+
+        val switchingBetweenVideos = lastSourceType == MediaSourceType.VIDEO && cfg.sourceType == MediaSourceType.VIDEO
+        lastSourceType = cfg.sourceType
         cachedSourceKey = key
         nextMediaRetryAtMs = now + 1500L
-
-        releaseMediaPlayer()
-        decoderHasFirstFrame.set(false)
-        decoderFrameReady.set(false)
-        actualVideoW = 0
-        actualVideoH = 0
         lastAudioEnabled = cfg.audioEnabled
-        uploadedBitmapRef = null
-        cachedBitmap?.recycle()
-        cachedBitmap = null
         lastRgbaConfigVersion = -1L
 
-        decoderSurfaceTexture?.setDefaultBufferSize(
-            cfg.mediaWidth.coerceIn(320, 1920),
-            cfg.mediaHeight.coerceIn(240, 1080)
-        )
+        val gen = mediaSwitchGen.incrementAndGet()
+
+        // Keep last video frame visible during V1/V2/V3 switches so camera never goes black
+        if (!switchingBetweenVideos) {
+            decoderHasFirstFrame.set(false)
+            decoderFrameReady.set(false)
+            actualVideoW = 0
+            actualVideoH = 0
+        }
+
+        if (cfg.sourceType != MediaSourceType.IMAGE) {
+            uploadedBitmapRef = null
+            cachedBitmap?.recycle()
+            cachedBitmap = null
+        }
 
         when (cfg.sourceType) {
             MediaSourceType.VIDEO -> {
-                val pfd = RemoteConfigClient.openMediaFd(activePath)
-                if (pfd != null) {
-                    startVideoFromFd(pfd, cfg.audioEnabled)
-                } else {
-                    startVideoFromBridge(cfg.audioEnabled)
+                mediaSwitchExecutor.execute {
+                    if (gen != mediaSwitchGen.get()) return@execute
+                    releaseMediaPlayerSync()
+                    if (gen != mediaSwitchGen.get()) return@execute
+                    val pfd = RemoteConfigClient.openMediaFd(activePath)
+                    if (gen != mediaSwitchGen.get()) {
+                        runCatching { pfd?.close() }
+                        return@execute
+                    }
+                    if (pfd != null) {
+                        startVideoFromFd(pfd, cfg.audioEnabled, gen)
+                    } else {
+                        startVideoFromBridge(cfg.audioEnabled, gen)
+                    }
                 }
             }
             MediaSourceType.STREAM -> {
+                mediaSwitchExecutor.execute {
+                    releaseMediaPlayerSync()
+                }
                 if (cfg.streamUrl.isBlank()) return
                 startLowLatencyRtsp(cfg.streamUrl, cfg.audioEnabled)
             }
             MediaSourceType.IMAGE -> {
-                val pfd = RemoteConfigClient.openMediaFd(activePath)
-                if (pfd != null) {
-                    runCatching {
-                        pfd.use {
-                            cachedBitmap = BitmapFactory.decodeFileDescriptor(it.fileDescriptor)
+                mediaSwitchExecutor.execute {
+                    if (gen != mediaSwitchGen.get()) return@execute
+                    releaseMediaPlayerSync()
+                    val pfd = RemoteConfigClient.openMediaFd(activePath)
+                    val bmp = if (pfd != null) {
+                        runCatching {
+                            pfd.use { BitmapFactory.decodeFileDescriptor(it.fileDescriptor) }
+                        }.getOrNull()
+                    } else {
+                        RemoteConfigClient.readImageBytesViaBridge()?.let { bytes ->
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                         }
                     }
-                } else {
-                    RemoteConfigClient.readImageBytesViaBridge()?.let { bytes ->
-                        cachedBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    if (gen == mediaSwitchGen.get() && bmp != null) {
+                        uploadedBitmapRef = null
+                        cachedBitmap = bmp
+                    } else {
+                        bmp?.recycle()
                     }
                 }
             }
-            MediaSourceType.TEST_PATTERN -> Unit
+            MediaSourceType.TEST_PATTERN -> {
+                mediaSwitchExecutor.execute {
+                    releaseMediaPlayerSync()
+                }
+            }
         }
     }
 
@@ -1069,57 +1112,96 @@ object VirtualFrameRenderer {
         }
     }
 
-    private fun startVideoFromFd(pfd: ParcelFileDescriptor, audioEnabled: Boolean) {
+    private fun startVideoFromFd(pfd: ParcelFileDescriptor, audioEnabled: Boolean, gen: Long) {
         val player = MediaPlayer()
         currentPfd = pfd
         runCatching {
             player.setSurface(decoderSurface)
             player.setDataSource(pfd.fileDescriptor)
-            player.setOnErrorListener { _, _, _ ->
-                releaseMediaPlayer()
-                startVideoFromBridge(audioEnabled)
+            player.setOnErrorListener { mp, _, _ ->
+                if (gen == mediaSwitchGen.get()) {
+                    mediaSwitchExecutor.execute {
+                        if (gen == mediaSwitchGen.get()) {
+                            releaseMediaPlayerSync()
+                            startVideoFromBridge(audioEnabled, gen)
+                        }
+                    }
+                } else {
+                    runCatching { mp.release() }
+                }
                 true
             }
-            startLoopingPlayer(player, audioEnabled)
+            startLoopingPlayer(player, audioEnabled, gen)
         }.onFailure {
             runCatching { player.release() }
-            startVideoFromBridge(audioEnabled)
+            runCatching { pfd.close() }
+            if (currentPfd === pfd) currentPfd = null
+            if (gen == mediaSwitchGen.get()) {
+                startVideoFromBridge(audioEnabled, gen)
+            }
         }
     }
 
-    private fun startVideoFromBridge(audioEnabled: Boolean) {
-        val ds = RemoteConfigClient.openBridgeDataSource() ?: return
+    private fun startVideoFromBridge(audioEnabled: Boolean, gen: Long) {
+        val ds = RemoteConfigClient.openBridgeDataSource()
+        if (ds == null) {
+            nextMediaRetryAtMs = System.currentTimeMillis() + 500L
+            return
+        }
         val player = MediaPlayer()
         currentBridgeDs = ds
         runCatching {
             player.setSurface(decoderSurface)
             player.setDataSource(ds)
-            player.setOnErrorListener { _, _, _ -> true }
-            startLoopingPlayer(player, audioEnabled)
+            player.setOnErrorListener { mp, _, _ ->
+                if (gen == mediaSwitchGen.get()) {
+                    mediaSwitchExecutor.execute {
+                        if (gen == mediaSwitchGen.get()) {
+                            releaseMediaPlayerSync()
+                            nextMediaRetryAtMs = System.currentTimeMillis() + 500L
+                        }
+                    }
+                } else {
+                    runCatching { mp.release() }
+                }
+                true
+            }
+            startLoopingPlayer(player, audioEnabled, gen)
         }.onFailure {
             runCatching { player.release() }
+            runCatching { ds.close() }
+            if (currentBridgeDs === ds) currentBridgeDs = null
+            nextMediaRetryAtMs = System.currentTimeMillis() + 500L
         }
     }
 
-    private fun startLoopingPlayer(player: MediaPlayer, audioEnabled: Boolean) {
+    private fun startLoopingPlayer(player: MediaPlayer, audioEnabled: Boolean, gen: Long) {
         player.isLooping = true
         val vol = if (audioEnabled) 1f else 0f
         player.setVolume(vol, vol)
         player.setOnVideoSizeChangedListener { _, vw, vh ->
-            if (vw > 0 && vh > 0) {
+            if (gen == mediaSwitchGen.get() && vw > 0 && vh > 0) {
                 actualVideoW = vw
                 actualVideoH = vh
             }
         }
-        player.setOnPreparedListener { it.start() }
-        player.prepareAsync()
+        player.setOnPreparedListener { mp ->
+            if (gen != mediaSwitchGen.get()) {
+                runCatching { mp.release() }
+                return@setOnPreparedListener
+            }
+            runCatching { mp.start() }
+        }
         mediaPlayer = player
+        player.prepareAsync()
     }
 
-    private fun releaseMediaPlayer() {
-        runCatching { mediaPlayer?.stop() }
-        runCatching { mediaPlayer?.release() }
+    private fun releaseMediaPlayerSync() {
+        val mp = mediaPlayer
         mediaPlayer = null
+        runCatching { mp?.stop() }
+        runCatching { mp?.release() }
+
         val ep = exoPlayer
         exoPlayer = null
         if (ep != null) {
@@ -1128,10 +1210,13 @@ object VirtualFrameRenderer {
                 runCatching { ep.release() }
             }
         }
-        runCatching { currentPfd?.close() }
+        val pfd = currentPfd
         currentPfd = null
-        runCatching { currentBridgeDs?.close() }
+        runCatching { pfd?.close() }
+
+        val ds = currentBridgeDs
         currentBridgeDs = null
+        runCatching { ds?.close() }
     }
 
     private fun obtainRgbaBackBuffer(needed: Int): ByteArray {
