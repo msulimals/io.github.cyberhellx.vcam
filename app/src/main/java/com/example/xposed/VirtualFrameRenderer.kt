@@ -63,6 +63,7 @@ import kotlin.math.min
  * Multi-target OpenGL ES 2.0 + EGL14 + EGLExt + ImageWriter Virtual Frame Engine.
  * Supports RGB screen-light reflection, CMOS sensor grain, independent Scale X/Y,
  * and smooth non-blocking 3-slot video switching (V1 / V2 / V3).
+ * Speaker output is muted so VirtualAudioEngine handles clean internal mic injection.
  */
 object VirtualFrameRenderer {
 
@@ -973,10 +974,9 @@ object VirtualFrameRenderer {
         }
         if (key == cachedSourceKey && (!needsRetry || now < nextMediaRetryAtMs)) {
             if (lastAudioEnabled != cfg.audioEnabled) {
-                val vol = if (cfg.audioEnabled) 1f else 0f
-                runCatching { mediaPlayer?.setVolume(vol, vol) }
+                runCatching { mediaPlayer?.setVolume(0f, 0f) }
                 Handler(Looper.getMainLooper()).post {
-                    runCatching { exoPlayer?.volume = vol }
+                    runCatching { exoPlayer?.volume = 0f }
                 }
                 lastAudioEnabled = cfg.audioEnabled
             }
@@ -1092,7 +1092,7 @@ object VirtualFrameRenderer {
                 })
 
                 player.setVideoSurface(decoderSurface)
-                player.volume = if (audioEnabled) 1f else 0f
+                player.volume = 0f
 
                 if (url.startsWith("rtsp://", ignoreCase = true)) {
                     val rtspSource = RtspMediaSource.Factory()
@@ -1177,8 +1177,7 @@ object VirtualFrameRenderer {
 
     private fun startLoopingPlayer(player: MediaPlayer, audioEnabled: Boolean, gen: Long) {
         player.isLooping = true
-        val vol = if (audioEnabled) 1f else 0f
-        player.setVolume(vol, vol)
+        player.setVolume(0f, 0f)
         player.setOnVideoSizeChangedListener { _, vw, vh ->
             if (gen == mediaSwitchGen.get() && vw > 0 && vh > 0) {
                 actualVideoW = vw
