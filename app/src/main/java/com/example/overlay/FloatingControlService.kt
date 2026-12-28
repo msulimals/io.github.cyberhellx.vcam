@@ -77,6 +77,7 @@ class FloatingControlService : Service() {
     private var mirrorBtnView: TextView? = null
     private var flipBtnView: TextView? = null
     private var livenessBtnView: TextView? = null
+    private var micBtnView: TextView? = null
 
     // Position & Zoom
     private var posLabelView: TextView? = null
@@ -186,6 +187,7 @@ class FloatingControlService : Service() {
         mirrorBtnView = null
         flipBtnView = null
         livenessBtnView = null
+        micBtnView = null
         posLabelView = null
         zoomLabelView = null
         zoomResetBtnView = null
@@ -394,7 +396,7 @@ class FloatingControlService : Service() {
         slotRow.addView(slot2BtnView)
         slotRow.addView(slot3BtnView)
 
-        // Row 2: Transform (Rotate, Mirror, Flip, Liveness)
+        // Row 2: Transform (Rotate, Mirror, Flip, Liveness, Virtual Mic)
         val transformRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -424,10 +426,15 @@ class FloatingControlService : Service() {
             updatePrefs { cfg -> cfg.copy(livenessEnabled = !cfg.livenessEnabled) }
         }.also { livenessBtnView = it }
 
+        val micBtn = makeChipButton("🎙 Mic", density, compactTouch) {
+            updatePrefs { cfg -> cfg.copy(audioEnabled = !cfg.audioEnabled) }
+        }.also { micBtnView = it }
+
         transformRow.addView(rotBtn)
         transformRow.addView(mirrorBtn)
         transformRow.addView(flipBtn)
         transformRow.addView(livenessBtn)
+        transformRow.addView(micBtn)
 
         // Row 3: Fine Position D-Pad
         val posLabel = TextView(this).apply {
@@ -641,12 +648,12 @@ class FloatingControlService : Service() {
             gravity = Gravity.CENTER
             minWidth = minTouch
             minHeight = minTouch
-            setPadding((7 * density).toInt(), 0, (7 * density).toInt(), 0)
+            setPadding((5 * density).toInt(), 0, (5 * density).toInt(), 0)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                marginEnd = (4 * density).toInt()
+                marginEnd = (3 * density).toInt()
             }
             background = chipBg(active = false, density = density)
             setOnClickListener { onClick() }
@@ -823,6 +830,11 @@ class FloatingControlService : Service() {
         livenessBtnView?.apply {
             setTextColor(if (cfg.livenessEnabled) Color.parseColor("#FF06D6A0") else Color.parseColor("#FFE2E8F0"))
             background = chipBg(cfg.livenessEnabled, density)
+        }
+        micBtnView?.apply {
+            text = if (cfg.audioEnabled) "🎙 ON" else "🎙 Mic"
+            setTextColor(if (cfg.audioEnabled) Color.parseColor("#FF06D6A0") else Color.parseColor("#FFE2E8F0"))
+            background = chipBg(cfg.audioEnabled, density)
         }
 
         // Position & Zoom
