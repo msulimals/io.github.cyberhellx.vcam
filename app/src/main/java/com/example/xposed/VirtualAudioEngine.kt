@@ -15,19 +15,21 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Decodes the active video's audio track into 16-bit PCM and resamples it on-the-fly
- * to match any AudioRecord sample rate & channel count (e.g., 16kHz/48kHz Mono/Stereo).
+ * Decodes the active video's audio track into 16-bit PCM, applies anti-aliased
+ * resampling with continuous fractional phase, and boosts voice gain for crisp VoIP clarity.
  */
 object VirtualAudioEngine {
 
     private const val RING_CAPACITY_SAMPLES = 96000 // ~2s at 48kHz mono
     private const val IDLE_TIMEOUT_MS = 3500L
+    private const val VOICE_GAIN = 1.8f
 
     private val ringLock = Any()
     private val ringBuf = ShortArray(RING_CAPACITY_SAMPLES)
     private var ringReadPos = 0
     private var ringWritePos = 0
     private var ringAvailable = 0
+    private var fracPos = 0.0
 
     @Volatile
     private var decodedSampleRate = 44100
@@ -83,22 +85,45 @@ object VirtualAudioEngine {
         val dstRate = targetSampleRate.coerceIn(8000, 96000)
 
         synchronized(ringLock) {
-            if (ringAvailable <= 0) {
+            if (ringAvailable <= 1) {
                 java.util.Arrays.fill(dst, offset, offset + count, 0)
                 return
             }
+
             val ratio = srcRate.toDouble() / dstRate.toDouble()
-            var srcPos = 0.0
+            var srcPos = fracPos
             var outIdx = offset
-            val maxConsume = ringAvailable
+            val maxIdx = ringAvailable - 1
+            val avgWindow = if (ratio > 1.5) ratio.toInt().coerceIn(2, 6) else 1
 
             for (f in 0 until framesNeeded) {
                 val idx = srcPos.toInt()
-                val sample: Short = if (idx < maxConsume) {
-                    ringBuf[(ringReadPos + idx) % RING_CAPACITY_SAMPLES]
+                val sample: Short = if (idx < maxIdx) {
+                    val rawVal: Float = if (avgWindow > 1) {
+                        // Boxcar low-pass filter to prevent aliasing/static when downsampling (e.g. 48kHz -> 16kHz)
+                        var acc = 0f
+                        var n = 0
+                        val end = minOf(idx + avgWindow, ringAvailable)
+                        for (k in idx until end) {
+                            acc += ringBuf[(ringReadPos + k) % RING_CAPACITY_SAMPLES].toFloat()
+                            n++
+                        }
+                        if (n > 0) acc / n else 0f
+                    } else {
+                        // Linear interpolation for smooth playback
+                        val frac = (srcPos - idx).toFloat()
+                        val s0 = ringBuf[(ringReadPos + idx) % RING_CAPACITY_SAMPLES].toFloat()
+                        val s1 = ringBuf[(ringReadPos + idx + 1) % RING_CAPACITY_SAMPLES].toFloat()
+                        s0 + (s1 - s0) * frac
+                    }
+                    (rawVal * VOICE_GAIN)
+                        .toInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                        .toShort()
                 } else {
                     0
                 }
+
                 if (ch == 1) {
                     dst[outIdx++] = sample
                 } else {
@@ -111,6 +136,7 @@ object VirtualAudioEngine {
             val consumed = srcPos.toInt().coerceIn(0, ringAvailable)
             ringReadPos = (ringReadPos + consumed) % RING_CAPACITY_SAMPLES
             ringAvailable -= consumed
+            fracPos = if (ringAvailable > 0) (srcPos - consumed).coerceAtLeast(0.0) else 0.0
         }
     }
 
@@ -153,6 +179,7 @@ object VirtualAudioEngine {
             ringReadPos = 0
             ringWritePos = 0
             ringAvailable = 0
+            fracPos = 0.0
         }
     }
 
@@ -201,7 +228,7 @@ object VirtualAudioEngine {
 
             extractor.selectTrack(audioTrackIdx)
             val mime = audioFormat.getString(MediaFormat.KEY_MIME) ?: return
-            val srcChannels = runCatching { audioFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }.getOrDefault(1).coerceAtLeast(1)
+            var srcChannels = runCatching { audioFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }.getOrDefault(1).coerceAtLeast(1)
             decodedSampleRate = runCatching { audioFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE) }.getOrDefault(44100)
 
             codec = MediaCodec.createDecoderByType(mime)
@@ -217,7 +244,6 @@ object VirtualAudioEngine {
                     break
                 }
 
-                // Pace decoding so we don't spin CPU when ring buffer is > 60% full
                 val buffered = synchronized(ringLock) { ringAvailable }
                 if (buffered > (RING_CAPACITY_SAMPLES * 3) / 5) {
                     Thread.sleep(15)
@@ -230,7 +256,6 @@ object VirtualAudioEngine {
                     if (inBuf != null) {
                         val sampleSize = extractor.readSampleData(inBuf, 0)
                         if (sampleSize < 0) {
-                            // Loop seamlessly back to start
                             extractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
                             codec.queueInputBuffer(inIdx, 0, 0, 0, 0)
                         } else {
@@ -273,6 +298,9 @@ object VirtualAudioEngine {
                     decodedSampleRate = runCatching {
                         outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                     }.getOrDefault(decodedSampleRate)
+                    srcChannels = runCatching {
+                        outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    }.getOrDefault(srcChannels).coerceAtLeast(1)
                 }
             }
         } catch (t: Throwable) {
